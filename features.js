@@ -293,6 +293,41 @@ function trackMap(pts, segOf, segCol) {
     <text x="${lx}" y="${ly}" text-anchor="${right ? 'end' : 'start'}" style="font-size:${fs}px;fill:var(--text);font-weight:700">Start/Ziel</text></svg>`;
 }
 
+// Streckenverlauf für den Strecken-Bereich, gezeichnet aus einer Runde des jüngsten
+// Rennens ab 2023 (weiter zurück reicht OpenF1 nicht). Jolpica und OpenF1 teilen keinen
+// Schlüssel, die Zuordnung läuft deshalb über das Renndatum: Nachtrennen wie Las Vegas
+// beginnen Samstagnacht Ortszeit, in UTC ist dann schon Sonntag – daher 1,5 Tage Spielraum.
+// Liefert null, wenn es nichts zu zeichnen gibt; der Aufrufer zeigt dann die Umgebungskarte.
+async function circuitLayout(races) {
+  // OpenF1 hat nicht für jedes Rennen Positionsdaten – Monaco 2026 etwa fehlt ganz.
+  // Deshalb das jüngste Rennen MIT Daten, höchstens drei Versuche
+  const recent = races.filter(r => +r.season >= 2023 && r.date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
+  for (const race of recent) {
+    const pts = await layoutPoints(race).catch(() => null);
+    // Eine Farbe: die drei offiziellen Sektorgrenzen stehen nicht in den Positionsdaten,
+    // und gleich lange Drittel würden Grenzen vortäuschen, die es so nicht gibt
+    if (pts) return { svg: trackMap(pts, () => 0, ['var(--red)']), season: race.season };
+  }
+  return null;
+}
+
+async function layoutPoints(race) {
+  const ttl = 30 * DAY, day = Date.parse(race.date);
+  const sessions = await of1(`/sessions?year=${race.season}&session_type=Race`, ttl);
+  const sess = sessions.find(s => s.session_name === 'Race' && Math.abs(ts(s.date_start) - day) < 1.5 * DAY);
+  if (!sess) return null;
+  // Eine Runde aus dem frühen Rennverlauf: Runde 1 beginnt in der Startaufstellung und
+  // eine Outlap führt durch die Boxengasse – beides verzerrt die Kontur
+  const laps = await of1(`/laps?session_key=${sess.session_key}&lap_number=6`, ttl);
+  const lap = laps.find(l => l.lap_duration && !l.is_pit_out_lap && l.date_start);
+  if (!lap) return null;
+  const from = ts(lap.date_start), to = from + lap.lap_duration * 1000;
+  const loc = await of1(`/location?session_key=${sess.session_key}&driver_number=${lap.driver_number}`
+    + `&date>=${encodeURIComponent(new Date(from).toISOString())}&date<${encodeURIComponent(new Date(to).toISOString())}`, ttl);
+  const pts = loc.filter(p => p.date && (p.x || p.y)).map(p => ({ t: ts(p.date), x: +p.x, y: +p.y })).sort((a, b) => a.t - b.t);
+  return pts.length >= 50 ? pts : null;
+}
+
 views.telemetry = async sessionKey => {
   const s = state.season;
   if (+s < 2023) return `<h1>Telemetrie</h1><div class="note">Telemetrie- und Positionsdaten liefert OpenF1 erst ab der Saison 2023. Wähle oben eine neuere Saison.</div>`;

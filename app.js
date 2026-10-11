@@ -874,13 +874,22 @@ async function showCircuit(id) {
     }).join('');
     if (my !== modalSeq) return;
     const bb = `${+long - 0.02},${+lat - 0.012},${+long + 0.02},${+lat + 0.012}`;
+    const osm = `<iframe title="Karte" style="width:100%;height:280px;border:0;border-radius:8px" loading="lazy"
+        src="https://www.openstreetmap.org/export/embed.html?bbox=${bb}&layer=mapnik&marker=${lat},${long}"></iframe>`;
     openModal(`<h1>${countryFlag(info.Location.country)} ${esc(info.circuitName)}</h1>
       <p class="muted" style="margin-top:0">${esc(info.Location.locality)}, ${esc(info.Location.country)} · ${n} Grand Prix in der Datenbank</p>
-      <iframe title="Karte" style="width:100%;height:280px;border:0;border-radius:8px" loading="lazy"
-        src="https://www.openstreetmap.org/export/embed.html?bbox=${bb}&layer=mapnik&marker=${lat},${long}"></iframe>
+      <div id="circuit-map" class="circuit-map">${loading('Lade Streckenverlauf …')}</div>
       ${best.length ? `<h3 style="margin-top:14px">Rekordsieger</h3><p>${best.map(([k, v]) => `${esc(k)} <b>${v}×</b>`).join(' · ')}</p>` : ''}
       ${rows ? `<h3>Alle Sieger</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Sieger</th><th>Team</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
       <p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>`);
+    // Streckenverlauf nachladen. Fehlt er – Strecke vor 2023, oder OpenF1 ist während
+    // einer laufenden Session gesperrt –, bleibt es bei der Umgebungskarte
+    const lay = await circuitLayout(wins).catch(() => null);
+    const slot = $('#circuit-map');
+    if (my !== modalSeq || !slot) return;
+    slot.innerHTML = lay
+      ? `${lay.svg}<p class="small muted" style="margin:6px 0 0">Verlauf aus dem Rennen ${esc(lay.season)} · Positionsdaten von OpenF1</p>`
+      : osm;
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 }
 

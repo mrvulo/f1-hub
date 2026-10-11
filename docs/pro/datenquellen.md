@@ -10,6 +10,7 @@ Kalender, Ergebnisse, WM-Stände, Fahrer, Teams, Strecken. Der Browser fragt dir
 - Höchstens 100 Zeilen je Antwort, Seiten über `offset`.
 - Rund 500 Anfragen pro Stunde. Gedrosselte Antworten kommen **ohne CORS-Header** und erscheinen im Browser als Netzwerkfehler, nicht als `429`. Der Client stellt Anfragen deshalb in eine Warteschlange (`ergQ`, 320 ms Abstand).
 - Rennergebnisse kommen oft erst Stunden nach dem Rennen; bis dahin springt OpenF1 ein (R-01).
+- **WM-Stand und Rennergebnisse laufen an Sprint-Wochenenden auseinander.** Die Stände enthalten die Sprintpunkte schon und melden „nach Runde 17", während `/17/results` noch leer ist (gemessen 2026-10-11, Singapur). Saisonfortschritt und „letzter Sieger" deshalb aus den Rennergebnissen ableiten, nie aus der Runde des WM-Stands.
 
 ## OpenF1 — `api.openf1.org/v1`
 
@@ -19,6 +20,8 @@ Analyse, Telemetrie, vorläufige Ergebnisse. Der Browser fragt direkt an.
 - **Während einer laufenden Session gesperrt**: `401`, ohne CORS-Header, auch für vergangene Sessions. Nach Sessionende wieder frei. Live-Zugriff nur mit Bezahlschlüssel (I-01). Die App fängt das ab und sagt es dem Nutzer.
 - Zeitstempel haben sechs Nachkommastellen – `ts()` in features.js kürzt sie, sonst liefert `Date.parse` `NaN`.
 - `/location` enthält vereinzelt Punkte bei `(0, 0)`; vor dem Zeichnen herausfiltern.
+- **Nicht jedes Rennen hat Positionsdaten.** Monaco 2026 fehlt komplett. Leere Abfragen beantwortet OpenF1 mit `404` „No results found." statt mit `[]` – das ist kein Fehler des Aufrufs. Wer `/location` braucht, nimmt das jüngste Rennen *mit* Daten und greift auf ältere zurück (`circuitLayout()`).
+- Ratenbegrenzung: rund 77 Abfragen in einem Rutsch lösen `429` aus. Im normalen Gebrauch unkritisch, beim Testen über viele Strecken aber Pausen lassen.
 - Warteschlange `of1Q`, 400 ms Abstand.
 
 ## Offizielles F1-Live-Timing — `livetiming.formula1.com`

@@ -239,3 +239,4 @@ h1 .flag { width: 34px; height: 24px; }
   .cmp-pick .cmp-d { max-width: 100%; flex: 1; }
   .cmp-bar { flex-direction: column; align-items: stretch; }
 }
+.circuit-map .trackmap { max-height: 320px; margin: 4px auto 0; }

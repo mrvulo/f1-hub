@@ -33,3 +33,6 @@ Format: Datum · Entscheidung · Quelle (Zitat / Commit / assumed) · Feature
 - 2026-10-11 · Nicht gewählt: OpenF1-Bezahlschlüssel für Live-Karte und Live-Telemetrie · user wählte stattdessen „mach die karte und telemetrie für beendete sessions" · F027 · I-01
 - 2026-10-11 · Karte und Telemetrie für beendete Sessions gab es schon (Telemetrie-Bereich, F014); stattdessen der Streckenverlauf im Strecken-Dialog, nach dem Rennen · user: „ja mach das nach dem rennen" · F024
 - 2026-10-11 · Projekt-Doku unter `docs/pro/` aufsetzen · user: `/pro`
+- 2026-10-11 · Gestaltung und Funktionsumfang an app.formula1dashboard.com orientieren · user: „du kannst ddir hier viel abschauen von der gestaltung wie was er da alles hat will ich auch so" · F033–F043
+- 2026-10-11 · assumed · Fotos und Logos von dort nicht übernehmen – sie liegen auf deren Server; Fahrerfotos weiter aus OpenF1, Teams über Farben · F034
+- 2026-10-11 · Alle elf Vorschläge umsetzen, Reihenfolge: Design zuerst, dann Fahrerkarten und Startseite, dann die Statistikseiten, die handgepflegten zuletzt · user: „alle" · F033–F043

@@ -1,6 +1,6 @@
 # F024 — Streckenverlauf im Strecken-Dialog
 
-Status: building · Gewünscht 2026-10-11 · Hängt ab von: F014 (`trackMap()`), OpenF1 frei
+Status: test-im-browser · Gewünscht 2026-10-11 · Hängt ab von: F014 (`trackMap()`), OpenF1 frei
 
 ## Ziel
 
@@ -20,6 +20,7 @@ Ersetzt die OpenStreetMap-Karte, wo es Daten gibt.
 
 - Strecke ohne Rennen ab 2023 → Umgebungskarte. Betrifft im Kalender 2026 keine der 24 Strecken.
 - Nur ein Rennen in OpenF1 (Madring, Sepang) → dieses eine wird genommen.
+- Jüngstes Rennen ohne Positionsdaten (Monaco 2026) → Rückgriff auf das Rennen davor, höchstens drei Versuche.
 - Runde 6 unter Safety Car → die Form bleibt dieselbe, nur langsamer gefahren.
 - Punkte bei `(0, 0)` in `/location` → herausgefiltert.
 - Zuordnung Jolpica ↔ OpenF1 → über das Renndatum mit 1,5 Tagen Spielraum, weil beide keinen gemeinsamen Schlüssel haben.
@@ -35,10 +36,18 @@ Ersetzt die OpenStreetMap-Karte, wo es Daten gibt.
 - `app.js`: `showCircuit()` lädt den Verlauf nach
 - `style.css`: `.circuit-map`, Höhe im Dialog
 
-## Bisher geprüft
+## Geprüft (2026-10-11)
 
-- Rückfallweg gegen echtes OpenF1 während des Rennens: `401` nach dem ersten Aufruf, keine weiteren Abfragen, Umgebungskarte.
-- Offen: Kriterien 1, 3, 5, 6 – brauchen freies OpenF1. Prüfplan: `circuitLayout()` über alle 24 Kalenderstrecken laufen lassen, dann im Browser.
+| Kriterium | Beleg |
+|---|---|
+| 1 Verlauf mit Beschriftung | Browser, Monza: Linie mit Start/Ziel, „Verlauf aus dem Rennen 2026 · Positionsdaten von OpenF1" |
+| 2 Rückfall bei gesperrtem OpenF1 | Browser, Silverstone mit simuliertem `401`: Umgebungskarte, keine Fehlermeldung, Siegerliste vollständig. Dazu echtes `401` während des Rennens im Testgerüst |
+| 3 Las Vegas | `circuitLayout()` findet das Rennen 2025 trotz UTC-Datumssprung |
+| 4 Kein fremder Verlauf | Browser: Spa geöffnet, gewechselt, während Spas Verlauf lud (2 Abfragen unterwegs) – am Ende Monza mit Monzas Kontur. Ein erster Versuch war zu schwach: er wechselte so früh, dass schon die ältere Prüfung vor dem Dialog griff und die neue nie erreicht wurde |
+| 5 Zwischenspeicher | Browser: zweites Öffnen von Monza, 0 OpenF1-Abfragen |
+| 6 Unverzerrt | Alle 24 Konturen auf einem Übersichtsblatt angesehen, keine Boxengasse, kein Startanlauf |
+
+`circuitLayout()` lief gegen echtes OpenF1 über **alle 24 Kalenderstrecken: 24 mit Verlauf**. Monaco hatte zunächst keinen: OpenF1 führt für das Rennen 2026 keine Positionsdaten (`404`). Seitdem nimmt die Funktion das jüngste Rennen *mit* Daten, höchstens drei Versuche – Monaco zeigt jetzt 2025.
 
 ## Browsertest
 
