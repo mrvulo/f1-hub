@@ -30,18 +30,11 @@ SignalR-Verbindung verlangt, die eine Seite ohne Hintergrundprozess nicht halten
 - `src/reminders.js` – Discord-Nachrichten vor Sessions und nach dem Rennen
 - `src/server.js` – HTTP-Server und Routen
 
-## Zwei Eigenheiten des F1-Feeds
+## Eigenheiten des F1-Feeds
 
-**Unbekannte Topics werden stillschweigend ignoriert.** `Subscribe` meldet immer „ok";
-ob ein Name gültig war, zeigt erst der Snapshot, der nur die gültigen enthält. Positionen
-und Telemetrie (`Position.z`, `CarData.z`) werden über `/signalrcore` **nicht** angeboten,
-und der alte `/signalr`-Endpunkt antwortet mit `401`. Eine Streckenkarte mit Fahrerpunkten
-ist damit über den freien Zugang nicht baubar.
-
-**`PitLaneTimeCollection` ist ein Benachrichtigungsstrom, kein Archiv.** F1 meldet einen
-Stopp und löscht den Eintrag kurz darauf wieder. Wer nur den aktuellen Stand durchreicht,
-zeigt fast immer eine leere Liste – deshalb schreibt `livetiming.js` die Stopps mit und
-leert die Mitschrift beim Sessionwechsel.
+Welche Topics es gibt, was die Felder bedeuten und warum `Position` und `CarData` fehlen:
+[docs/pro/datenquellen.md](../docs/pro/datenquellen.md). Vor jeder Änderung an `TOPICS`
+oder an der Auswertung dort nachlesen.
 
 ## Betrieb
 

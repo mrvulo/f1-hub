@@ -1,0 +1,67 @@
+# Datenquellen
+
+Alle kostenlos (I-01). Was hier steht, hat Zeit gekostet – vor einer Änderung an Datenzugriffen lesen.
+
+## Jolpica (Ergast-Nachfolger) — `api.jolpi.ca/ergast/f1`
+
+Kalender, Ergebnisse, WM-Stände, Fahrer, Teams, Strecken. Der Browser fragt direkt an.
+
+- WM-Stände nur mit Saison: `/drivers/X/driverstandings` ohne Jahr antwortet `400`.
+- Höchstens 100 Zeilen je Antwort, Seiten über `offset`.
+- Rund 500 Anfragen pro Stunde. Gedrosselte Antworten kommen **ohne CORS-Header** und erscheinen im Browser als Netzwerkfehler, nicht als `429`. Der Client stellt Anfragen deshalb in eine Warteschlange (`ergQ`, 320 ms Abstand).
+- Rennergebnisse kommen oft erst Stunden nach dem Rennen; bis dahin springt OpenF1 ein (R-01).
+
+## OpenF1 — `api.openf1.org/v1`
+
+Analyse, Telemetrie, vorläufige Ergebnisse. Der Browser fragt direkt an.
+
+- Daten erst ab Saison 2023.
+- **Während einer laufenden Session gesperrt**: `401`, ohne CORS-Header, auch für vergangene Sessions. Nach Sessionende wieder frei. Live-Zugriff nur mit Bezahlschlüssel (I-01). Die App fängt das ab und sagt es dem Nutzer.
+- Zeitstempel haben sechs Nachkommastellen – `ts()` in features.js kürzt sie, sonst liefert `Date.parse` `NaN`.
+- `/location` enthält vereinzelt Punkte bei `(0, 0)`; vor dem Zeichnen herausfiltern.
+- Warteschlange `of1Q`, 400 ms Abstand.
+
+## Offizielles F1-Live-Timing — `livetiming.formula1.com`
+
+Über den eigenen Server auf dem N100 (Betrieb: [server/README.md](../../server/README.md)), weil es keine CORS-Header sendet und eine dauerhafte Verbindung braucht.
+
+- `/signalrcore` funktioniert ohne Anmeldung: `negotiate` per POST, Cookie mitschicken. Der alte `/signalr`-Endpunkt antwortet mit `401`.
+- **`Subscribe` meldet immer „ok", auch für ungültige Topic-Namen.** Ob ein Name gültig war, zeigt erst der Snapshot: er enthält nur die gültigen. Neue Topics deshalb immer mit einer Kontrollgruppe bekannter Namen prüfen.
+- Gültig (gemessen 2026-10-11): `SessionInfo`, `SessionStatus`, `SessionData`, `Heartbeat`, `LapCount`, `TrackStatus`, `ExtrapolatedClock`, `WeatherData`, `DriverList`, `TimingData`, `TimingDataF1`, `TimingAppData`, `TimingStats`, `TopThree`, `RaceControlMessages`, `TeamRadio`, `TyreStintSeries`, `CurrentTyres`, `LapSeries`, `PitLaneTimeCollection`.
+- **Nicht** angeboten: `Position`, `CarData` und ihre `.z`-Varianten (nur mit F1TV), `DriverRaceInfo`, `ChampionshipPrediction` (I-06). Deshalb keine Live-Streckenkarte und keine Live-Telemetrie.
+- Der Feed schickt Deltas. Objekte mit Zahlenschlüsseln patchen Arrays, `_deleted` entfernt Einträge – `merge()` in livetiming.js setzt das um.
+
+### Felder, deren Bedeutung gemessen werden musste
+
+**Mini-Sektoren** — `TimingData.Lines[n].Sectors[s].Segments[i].Status`, 8 je Sektor, 24 je Runde (I-07):
+
+| Code | Bedeutung | Beleg |
+|---|---|---|
+| 0 | noch nicht befahren | vor dem Start und auf der Outlap |
+| 2048 | Segment absolviert (gelb) | 22100× vor dem Start |
+| 2049 | persönliche Bestzeit (grün) | 2164× unter grüner Flagge |
+| 2051 | Bestzeit aller Fahrer (lila) | 82× unter grüner Flagge – rund 26-mal seltener als grün |
+| 2064 | Boxengasse / Outlap (blau) | Outlap begann mit `[2064,2064,2064,2048,…]` |
+
+`2068` tauchte in keiner Messung auf und ist deshalb nicht eingetragen.
+
+**Stints** — `TimingAppData.Lines[n].Stints` enthält die ganze Reifenhistorie (I-08):
+- `TotalLaps` zählt die Runden auf dem Reifen **einschließlich** der Vorbelastung; `StartLaps` sagt, wie viele beim Aufziehen schon drauf waren. Gefahren wurde die Differenz.
+- Ein Boxenstopp ohne Reifenwechsel erzeugt einen Eintrag mit `TyresNotChanged="1"`, während der alte weiterzählt (beobachtet: 20 → 23 über vier Runden, der neue blieb bei 6). Solche Einträge sind kein zweiter Reifensatz. Mit dieser Regel stimmt die Summe bei allen 22 Fahrern auf eine Runde.
+- `LapNumber` ist die Runde der gespeicherten `LapTime`, nicht der Stintbeginn.
+
+**Boxenstopps** — `PitLaneTimeCollection.PitTimes[n]` = `{ Duration, Lap }` (I-09):
+- Benachrichtigungsstrom: der Eintrag verschwindet kurz nach der Meldung wieder. Der Server schreibt ihn mit.
+- `Duration` ist die **Durchfahrtszeit der Boxengasse** (in Singapur rund 24 s), nicht die Standzeit (rund 2,5 s).
+- Der erste Snapshot enthält nur den jeweils letzten Stopp. Nach einem Server-Neustart mitten in einer Session fehlen die Stopps davor.
+
+## RSS-Feeds
+
+Formula1.com, Motorsport.com, Autosport, RaceFans (Englisch), Motorsport.com DE, Formel1.de (Deutsch). Ohne CORS-Header, deshalb über den Server.
+
+- Motorsport.com DE und Formel1.de syndizieren wortgleiche Artikel (R-05). Fast gleiche Titel dürfen nur verschmelzen, wenn sie sich nicht in einem unterscheidenden Wort trennen: „Samstag-Zeitplan" und „Sonntag-Zeitplan" sind zu 83 % wortgleich und trotzdem zwei Artikel.
+- Formula1.com liefert kein Datum; der Server nimmt den Zeitpunkt des ersten Auftauchens.
+
+## Discord
+
+Webhook-URL nur in `server/.env` (I-02). Texte auf Englisch (I-10).
