@@ -12,6 +12,8 @@ Deutsch, Discord-Texte Englisch (I-10), Commit-Messages Englisch.
 
 `node tools/check.mjs` muss grün sein. Grün heißt nicht getestet: nichttriviale Änderungen
 bekommen eine Durchsicht, dann nimmt der Nutzer sie im Browser ab (`test-im-browser`).
+Bei Farben oder Layout zusätzlich `tools/kontrast.js` in der Browser-Konsole, in beiden Themen.
+Größere Umbauten zuerst in `~/f1hub/public/_neu/` testen, dann erst die echte App umstellen.
 
 ## Projektgedächtnis – vor jeder Änderung lesen
 
@@ -32,6 +34,7 @@ bekommen eine Durchsicht, dann nimmt der Nutzer sie im Browser ab (`test-im-brow
 | `champions.js` | Weltmeister bis 2025, spätere zur Laufzeit |
 | `server/` | Heimserver: Live-Timing-Proxy, News-Aggregator, Discord – Betrieb in [server/README.md](server/README.md) |
 | `tools/check.mjs` | Prüfskript |
+| `tools/kontrast.js` | Kontrastprüfung aller Seiten, im Browser |
 | `docs/pro/` | Projektgedächtnis, wird nie ausgeliefert |
 
 ## Ausliefern
@@ -66,3 +69,4 @@ Boxenstopps verloren. Vorher `cp -p src/*.js backup/src-$(date +%Y%m%d-%H%M)/`.
 - Ohne N100 fallen nur Live und News weg (I-05)
 - Positionen und Telemetrie gibt es im freien Live-Timing nicht – nicht erneut versuchen (I-06)
 - Feldbedeutungen im Live-Feed erst messen, dann anzeigen (I-07, I-08, I-09)
+- Farben für Text aus Variablen; keine Variablen in SVG-Attributen; Teamfarben durch `ink()` (I-11)

@@ -1,13 +1,12 @@
 /* Live-Timing und News */
 .hidden { display: none !important; }
-#nav a.nav-live { color: #fff; background: #3a0d0d; }
-#nav a.nav-live.active { background: var(--red); }
+#nav a.nav-live { color: var(--text); }
 
 .live-banner {
   display: flex; align-items: center; gap: 8px; margin-bottom: 16px; padding: 12px 16px;
-  background: #3a0d0d; border: 1px solid var(--red); border-radius: var(--radius); text-decoration: none;
+  background: var(--alert-bg); border: 1px solid var(--red); border-radius: var(--radius); text-decoration: none;
 }
-.live-banner:hover { background: #4a1010; }
+.live-banner:hover { background: var(--alert-bg-hover); }
 
 .live-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .live-head .kicker { color: var(--red); font-weight: 700; text-transform: uppercase; letter-spacing: 1px; font-size: 13px; }
@@ -20,10 +19,10 @@
 .tower td, .tower th { padding: 5px 7px; }
 .tower td { font-variant-numeric: tabular-nums; }
 .tower tr.out td { opacity: .45; }
-.tower .sec { font-size: 13px; color: #ffd84d; }
+.tower .sec { font-size: 13px; color: var(--amber); }
 .tower .sec:empty::after { content: "–"; color: var(--muted); }
-.purple { color: #c26bff !important; font-weight: 700; }
-.green { color: #3ddc84 !important; font-weight: 700; }
+.purple { color: var(--purple) !important; font-weight: 700; }
+.green { color: var(--good) !important; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 .tyre {
   display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
@@ -47,9 +46,6 @@
 @media (max-width: 1000px) {
   .live-side { grid-template-columns: 1fr; }
 }
-@media (max-width: 600px) {
-  .hide-sm { display: none; }
-}
 
 /* ---- Wetterleiste ---- */
 .wx { display: flex; gap: 0; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -58,7 +54,7 @@
 .wx span { display: block; font-size: 10px; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; }
 .wx b { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .wx u { text-decoration: none; font-size: 11px; color: var(--muted); margin-left: 1px; }
-.wx .wet b { color: #2f8cff; }
+.wx .wet b { color: var(--blue); }
 
 /* ---- Mini-Sektoren ---- */
 .ms { display: flex; gap: 4px; align-items: center; }
@@ -71,7 +67,14 @@
 .ms i.m-red    { background: #ff3b3b; }
 .tower th.ms-h { font-size: 11px; letter-spacing: 1px; }
 
-@media (max-width: 1250px) { .hide-md { display: none; } }
+/* Spalten fallen weg, wenn der Tabelle der Platz fehlt – gemessen an der Tabelle selbst, nicht am
+   Fenster: seit der Seitenleiste hängt ihr Platz davon ab, ob die Leiste offen, eingeklappt oder
+   eine Schublade ist. Gemessene Breiten der Zeitentabelle: alle Spalten 961 px, ohne S1–S3 801 px,
+   zusätzlich ohne Nachnamen 746 px (I-03). Nur die Live-Tabellen werden zum Container – auf jedem
+   Behälter, dessen Breite sich aus dem Inhalt ergibt, würde container-type ihn auf null drücken. */
+.table-wrap:has(> .tower) { container-type: inline-size; }
+@container (max-width: 990px) { .tower .hide-md { display: none; } }
+@container (max-width: 830px) { .tower .hide-sm { display: none; } }
 @media (max-width: 860px)  { .ms i { width: 5px; } }
 
 /* ---- Stints ---- */

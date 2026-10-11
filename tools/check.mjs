@@ -112,5 +112,17 @@ check('I-09', /function notePitTimes/.test(lt) && /PitStops:\s*pitStops/.test(lt
 check('I-09', !/PitLaneTimeCollection:\s*d\.PitLaneTimeCollection/.test(lt),
   'Rohstrom PitLaneTimeCollection wird nicht durchgereicht', 'liveSnapshot reicht den Rohstrom durch – der ist fast immer leer');
 
+// ---------------------------------------------------------------- I-11 keine Variablen in SVG-Attributen
+// fill="var(--x)" als Attribut werten nicht alle Browser aus – nur style="fill:var(--x)" ist verlässlich.
+// Erfasst auch Farben, die über eine Variable ins Attribut wandern, sofern sie dort als var( stehen.
+const svgVar = [];
+for (const f of ['app.js', 'features.js', 'live.js', 'index.html']) {
+  read(f).split('\n').forEach((l, i) => { if (/\b(fill|stroke|stop-color)="var\(/.test(l)) svgVar.push(`${f}:${i + 1}`); });
+}
+check('I-11', !svgVar.length, 'keine CSS-Variablen in SVG-Attributen', `var() im SVG-Attribut: ${svgVar.join(', ')} – in style="…" verschieben`);
+const inkSrc = read('app.js');
+check('I-11', /function ink\(/.test(inkSrc) && /return ink\(TEAM_COLORS\[id\]\)/.test(inkSrc),
+  'Teamfarben laufen durch ink() – im hellen Thema lesbar', 'teamColor() gibt Farben ohne ink() aus – helle Teamfarben verschwinden auf Weiß');
+
 console.log(failed ? `\n${failed} Fehler.` : '\nAlles grün.');
 process.exit(failed ? 1 : 0);

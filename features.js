@@ -6,6 +6,13 @@ const finishedStatus = st => st === 'Finished' || st === 'Lapped' || /^\+\d+ Lap
 const startedStatus = st => !/^(Did not|Withdrew)/i.test(st || '');
 const num1 = v => (v == null || !isFinite(v) ? '–' : String(Math.round(v * 10) / 10));
 // Hex-Farbe Richtung Weiß aufhellen (für Teamkollegen mit gleicher Teamfarbe)
+// Richtung Schwarz mischen – das Gegenstück zu lighten() für den hellen Hintergrund
+function shade(hex, f = 0.5) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgb(${[16, 8, 0].map(s => Math.round(((n >> s) & 255) * (1 - f))).join(',')})`;
+}
 function lighten(hex, f = 0.5) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
   if (!m) return hex;
@@ -257,8 +264,8 @@ function distChart(series, { xMax, yMin, yMax, height = 200, yLabel = '', yTicks
   }
   const step = xMax > 4000 ? 1000 : 500;
   for (let d = 0; d <= xMax; d += step) g += `<line class="grid-line" x1="${X(d)}" x2="${X(d)}" y1="${T}" y2="${H - B}" opacity=".45"/><text x="${X(d)}" y="${H - 6}" text-anchor="middle">${(d / 1000).toFixed(step < 1000 ? 1 : 0)} km</text>`;
-  for (const m of marks) g += `<line x1="${X(m)}" x2="${X(m)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 4" opacity=".6"/>`;
-  if (zero && yMin < 0 && yMax > 0) g += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--muted)"/>`;
+  for (const m of marks) g += `<line x1="${X(m)}" x2="${X(m)}" y1="${T}" y2="${H - B}" style="stroke:var(--muted)" stroke-dasharray="3 4" opacity=".6"/>`;
+  if (zero && yMin < 0 && yMax > 0) g += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" style="stroke:var(--muted)"/>`;
   if (yLabel) g += `<text x="${L}" y="${T - 6}" style="font-weight:700">${esc(yLabel)}</text>`;
   const lines = series.map(s => {
     const pts = s.points.filter(p => isFinite(p[0]) && isFinite(p[1]));
@@ -276,7 +283,7 @@ function trackMap(pts, segOf, segCol) {
   const span = Math.max(maxX - minX, maxY - minY, 1), pad = span * 0.06;
   const P = p => `${p.x},${-p.y}`;
   let segs = '', cur = [], seg = -1;
-  const flush = () => { if (cur.length > 1) segs += `<polyline points="${cur.map(P).join(' ')}" fill="none" stroke="${segCol[seg]}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"><title>Mini-Sektor ${seg + 1}</title></polyline>`; };
+  const flush = () => { if (cur.length > 1) segs += `<polyline points="${cur.map(P).join(' ')}" fill="none" style="stroke:${segCol[seg]}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"><title>Mini-Sektor ${seg + 1}</title></polyline>`; };
   pts.forEach(p => {
     const k = segOf(p);
     if (k !== seg) { const last = cur.at(-1); flush(); cur = last ? [last] : []; seg = k; }
@@ -287,7 +294,7 @@ function trackMap(pts, segOf, segCol) {
   const s0 = pts[0], fs = span / 34, right = s0.x > (minX + maxX) / 2, below = -s0.y < (minY + maxY) / 2;
   const lx = s0.x + (right ? -1 : 1) * span / 45, ly = -s0.y + (below ? 1 : -1) * span / 45 + (below ? fs * 0.8 : 0);
   return `<svg class="trackmap" viewBox="${minX - pad} ${minY - pad} ${maxX - minX + 2 * pad} ${maxY - minY + 2 * pad}" preserveAspectRatio="xMidYMid meet">
-    <polyline points="${pts.map(P).join(' ')}" fill="none" stroke="var(--line)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <polyline points="${pts.map(P).join(' ')}" fill="none" style="stroke:var(--line)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
     ${segs}
     <circle cx="${s0.x}" cy="${-s0.y}" r="${span / 70}" fill="#fff" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/>
     <text x="${lx}" y="${ly}" text-anchor="${right ? 'end' : 'start'}" style="font-size:${fs}px;fill:var(--text);font-weight:700">Start/Ziel</text></svg>`;
@@ -370,7 +377,12 @@ views.telemetry.after = async (view, sessionKey, drvA, drvB) => {
     if (nA == null || nB == null) { body.innerHTML = '<p class="muted">Zu wenige Fahrer in dieser Session.</p>'; return; }
     const nums = [nA, nB], dn = n => esc(byNum[n]?.name_acronym || n);
     let cols = nums.map(n => (byNum[n]?.team_colour ? '#' + byNum[n].team_colour : '#888888'));
-    if (cols[0].toLowerCase() === cols[1].toLowerCase()) cols = [cols[0], lighten(cols[1], 0.55)];
+    // Zwei Fahrer desselben Teams: der zweite in einer Abwandlung – im dunklen Thema heller, im hellen
+    // dunkler, aufgehellt verschwände er auf weißem Grund
+    if (cols[0].toLowerCase() === cols[1].toLowerCase()) {
+      cols = [cols[0], document.documentElement.dataset.theme === 'light' ? shade(cols[1], 0.45) : lighten(cols[1], 0.55)];
+    }
+    cols = cols.map(ink);
 
     body.innerHTML = loading('Lade schnellste Runden …');
     const laps = await Promise.all(nums.map(n => of1(`/laps?session_key=${key}&driver_number=${n}`, ttl)));
@@ -427,8 +439,8 @@ function telemetryHtml({ T, best, nums, cols, dn, loc }) {
   const marks = Array.from({ length: NS - 1 }, (_, k) => (k + 1) * segLen);
 
   const summary = `<div class="stats">
-      <div class="stat"><b style="color:${cols[0]}">${fmtLap(best[0].lap_duration)}</b><span>${dn(nums[0])} · Runde ${best[0].lap_number}</span></div>
-      <div class="stat"><b style="color:${cols[1]}">${fmtLap(best[1].lap_duration)}</b><span>${dn(nums[1])} · Runde ${best[1].lap_number}</span></div>
+      <div class="stat"><b class="tc" style="--tc:${cols[0]}">${fmtLap(best[0].lap_duration)}</b><span>${dn(nums[0])} · Runde ${best[0].lap_number}</span></div>
+      <div class="stat"><b class="tc" style="--tc:${cols[1]}">${fmtLap(best[1].lap_duration)}</b><span>${dn(nums[1])} · Runde ${best[1].lap_number}</span></div>
       <div class="stat"><b>${gap > 0 ? '+' : gap < 0 ? '−' : '±'}${Math.abs(gap).toFixed(3)} s</b><span>Abstand ${dn(nums[0])} zu ${dn(nums[1])}</span></div>
       <div class="stat"><b>${Math.round(top[0])} / ${Math.round(top[1])}</b><span>Top-Speed km/h</span></div>
       <div class="stat"><b>${wins[0]} : ${wins[1]}</b><span>Mini-Sektoren</span></div></div>

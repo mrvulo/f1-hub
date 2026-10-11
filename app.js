@@ -131,8 +131,32 @@ const TEAM_COLORS = {
   stewart: '#FFFFFF', tyrrell: '#0033A0', ligier: '#0055A5', arrows: '#FF8C00', prost: '#003399',
   lotus: '#FFB800', team_lotus: '#FFB800', brabham: '#00A0E0', march: '#FF0000',
 };
+// Relative Leuchtdichte einer #rrggbb-Farbe nach WCAG; null für alles andere (hsl(), rgb(), var())
+function luminance(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f((n >> 16) & 255) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255);
+}
+// Teamfarbe für Linien, Balken und Text auf dem aktuellen Hintergrund. Im hellen Thema werden zu helle
+// Farben abgedunkelt, bis sie auf Weiß 3:1 erreichen (Leuchtdichte höchstens 0,3) – sonst verschwinden
+// Renault-Gelb, das Weiß von Honda und Stewart oder BAR-Hellgrau. Im dunklen Thema bleibt alles, wie es ist.
+function ink(hex) {
+  if (document.documentElement.dataset.theme !== 'light') return hex;
+  const l = luminance(hex);
+  if (l == null || l <= 0.3) return hex;
+  const n = parseInt(hex.slice(1), 16), base = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  let out = hex;
+  for (let f = 0.95; f > 0.1; f -= 0.05) {
+    out = '#' + base.map(v => Math.round(v * f).toString(16).padStart(2, '0')).join('');
+    if (luminance(out) <= 0.3) break;
+  }
+  return out;
+}
+
 function teamColor(id, fallbackName = '') {
-  if (TEAM_COLORS[id]) return TEAM_COLORS[id];
+  if (TEAM_COLORS[id]) return ink(TEAM_COLORS[id]);
   let h = 0;
   for (const c of id || fallbackName) h = (h * 31 + c.charCodeAt(0)) % 360;
   return `hsl(${h} 65% 55%)`;
@@ -211,12 +235,60 @@ function avatar(driver, color) {
   const ini = (driver.code || driver.familyName.slice(0, 3)).toUpperCase();
   const img = p?.headshot && +state.season >= NOW_YEAR - 1
     ? `<img src="${esc(p.headshot)}" alt="" loading="lazy" onerror="this.remove()">` : '';
-  return `<div class="avatar" style="background:${color}">${img || ini}</div>`;
+  // Initialen weiß oder dunkel, je nachdem, was auf dem Grund mehr Kontrast hat. Ein neutraler Grund
+  // (var(--panel2)) ist im hellen Thema fast weiß – dort braucht es die Textfarbe des Themas
+  const l = luminance(color);
+  const fg = String(color).startsWith('var(') ? 'var(--text)'
+    : l != null && (l + 0.05) / 0.058 > 1.05 / (l + 0.05) ? '#0e1626' : '#fff';
+  return `<div class="avatar" style="background:${color};color:${fg}">${img || ini}</div>`;
 }
+
+// ---------------------------------------------------------------- Gerüst: Thema und Seitenleiste
+// Thema und eingeklappte Leiste setzt schon das Skript im <head>, damit beim Laden nichts
+// aufblitzt. Hier nur Umschalten und Merken. localStorage kann gesperrt sein (privates Fenster).
+const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const remember = (key, value) => {
+  try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {}
+};
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  // Das Symbol zeigt, wohin der Knopf wechselt
+  $('#theme use').setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
+}
+setTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+$('#theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  remember('f1:theme', next);
+  // Teamfarben in Diagrammen wählt ink() beim Zeichnen – deshalb die Seite neu aufbauen
+  render();
+};
+// Am breiten Bildschirm klappt der Knopf die Leiste ein, am schmalen öffnet er die Schublade
+$('#side-toggle').onclick = () => {
+  // Schublade oder nicht entscheidet das Stylesheet; hier nur nachsehen, statt die Grenze doppelt zu pflegen
+  if (isDrawer()) { document.body.classList.toggle('nav-open'); syncToggle(); return; }
+  remember('f1:collapsed', document.documentElement.classList.toggle('collapsed') ? '1' : null);
+  syncToggle();
+};
+const isDrawer = () => getComputedStyle($('#sidebar')).position === 'fixed';
+// aria-expanded sagt, ob die Leiste vollständig sichtbar ist: als Schublade offen, sonst nicht eingeklappt
+function syncToggle() {
+  const open = isDrawer() ? document.body.classList.contains('nav-open') : !document.documentElement.classList.contains('collapsed');
+  $('#side-toggle').setAttribute('aria-expanded', String(open));
+}
+function closeDrawer() { document.body.classList.remove('nav-open'); syncToggle(); }
+$('#scrim').onclick = closeDrawer;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+// Auch ein Klick auf die schon offene Seite schließt – der löst kein hashchange und damit kein render() aus
+$('#nav').addEventListener('click', e => { if (e.target.closest('a')) closeDrawer(); });
+// Wird das Fenster breiter als die Schubladen-Grenze, darf kein nav-open zurückbleiben – es würde die
+// Schublade beim nächsten Verkleinern von selbst wieder öffnen
+addEventListener('resize', () => { if (!isDrawer() && document.body.classList.contains('nav-open')) closeDrawer(); else syncToggle(); });
+syncToggle();
 
 // ---------------------------------------------------------------- Zustand & Routing
 const state = {
-  season: localStorage.getItem('f1:season') || String(NOW_YEAR),
+  season: recall('f1:season') || String(NOW_YEAR),
   route: 'overview',
   params: [],
   timers: [],
@@ -238,6 +310,9 @@ async function render() {
   state.route = views[route] ? route : 'overview';
   state.params = params;
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === state.route));
+  // Seitentitel in der Kopfleiste; die Schublade am Handy schließt nach der Wahl
+  $('#crumb').textContent = $(`#nav a[data-r="${state.route}"] span`)?.textContent || '';
+  document.body.classList.remove('nav-open');
   clearTimers();
   const view = $('#view');
   const token = Symbol();
@@ -343,7 +418,7 @@ views.overview = async () => {
         <div class="muted">${esc(next.Circuit.circuitName)} · ${esc(loc.locality)}, ${esc(loc.country)}</div>
         <div id="cd-label" class="small muted" style="margin-top:14px"></div>
         <div class="countdown" id="countdown"></div>
-        <a class="btn" href="#/circuits/${esc(next.Circuit.circuitId)}" style="display:inline-block;margin-top:10px;text-decoration:none">Strecke &amp; Siegerliste</a>
+        <a class="btn" href="#/circuits/${esc(next.Circuit.circuitId)}" style="margin-top:10px;text-decoration:none">Strecke &amp; Siegerliste</a>
       </div>
       <div>
         <h3>Zeitplan <span class="muted small">(deine Ortszeit)</span></h3>
@@ -495,7 +570,7 @@ function lineChart({ series, xLabels, yMin, yMax, invert = false, height = 340, 
     const lastP = pts.at(-1);
     const dots = pts.length <= 40 ? pts.map(([x, y]) => `<circle cx="${X(x)}" cy="${Y(y)}" r="3" fill="${s.color}"><title>${esc(s.name)} · ${esc(xLabels[x])}: ${esc(yFmt(y, true))}</title></circle>`).join('') : '';
     return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.2" ${s.dash ? 'stroke-dasharray="6 4"' : ''} stroke-linejoin="round"><title>${esc(s.name)}</title></path>${dots}
-      <text x="${X(lastP[0]) + 6}" y="${Y(lastP[1]) + 4}" style="fill:${s.color};font-weight:700">${esc(s.label || s.name)}</text>`;
+      <text x="${X(lastP[0]) + 6}" y="${Y(lastP[1]) + 4}" class="tc" style="--tc:${s.color};font-weight:700">${esc(s.label || s.name)}</text>`;
   }).join('');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${g}${lines}</svg>`;
 }
@@ -706,7 +781,7 @@ views.drivers = async () => {
         <div class="small muted">${esc(team?.name || '')}</div>
         <div class="small">P${esc(d.positionText)} · ${esc(d.points)} Pkt · ${esc(d.wins)} Siege</div>
       </div>
-      <div class="bignum" style="color:${col}">${esc(d.Driver.permanentNumber || '')}</div></div>`;
+      <div class="bignum tc" style="--tc:${col}">${esc(d.Driver.permanentNumber || '')}</div></div>`;
   }).join('');
   return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Klick für Karriere-Statistiken</p><div class="grid g3">${cards}</div>`;
 };
@@ -894,7 +969,7 @@ async function showCircuit(id) {
 }
 
 // ---------------------------------------------------------------- Analyse (OpenF1)
-const TYRE = { SOFT: '#ff3b3b', MEDIUM: '#ffd12e', HARD: '#eeeeee', INTERMEDIATE: '#39b54a', WET: '#2f8cff', UNKNOWN: '#777' };
+const TYRE = { SOFT: '#ff3b3b', MEDIUM: '#ffd12e', HARD: 'var(--tyre-hard)', INTERMEDIATE: '#39b54a', WET: '#2f8cff', UNKNOWN: '#777' };
 const fmtLap = sec => { if (sec == null) return ''; const m = Math.floor(sec / 60); return `${m}:${(sec - m * 60).toFixed(3).padStart(6, '0')}`; };
 
 views.analysis = async sessionKey => {
@@ -936,7 +1011,7 @@ views.analysis.after = async (view) => {
     const order = result.length
       ? [...result].sort((a, b) => (a.position ?? 99) - (b.position ?? 99)).map(r => r.driver_number)
       : drivers.map(d => d.driver_number);
-    const dcol = n => '#' + (byNum[n]?.team_colour || '888888');
+    const dcol = n => ink('#' + (byNum[n]?.team_colour || '888888'));
     const dname = n => byNum[n]?.name_acronym || String(n);
 
     // Ergebnis
@@ -957,11 +1032,11 @@ views.analysis.after = async (view) => {
       let svg = '';
       rowsOrder.forEach((n, i) => {
         const y = i * rowH + 4;
-        svg += `<text x="${L - 8}" y="${y + 14}" text-anchor="end" style="fill:${dcol(n)};font-weight:700">${esc(dname(n))}</text>`;
+        svg += `<text x="${L - 8}" y="${y + 14}" text-anchor="end" class="tc" style="--tc:${dcol(n)};font-weight:700">${esc(dname(n))}</text>`;
         stints.filter(x => x.driver_number === n).forEach(x => {
           const c = TYRE[x.compound] || TYRE.UNKNOWN;
           const x1 = X(x.lap_start || 1), x2 = X((x.lap_end || x.lap_start || 1) + 1);
-          svg += `<rect x="${x1}" y="${y}" width="${Math.max(2, x2 - x1 - 2)}" height="${rowH - 6}" rx="4" fill="${c}"><title>${esc(dname(n))}: ${esc(x.compound)} · Runde ${x.lap_start}–${x.lap_end} · Reifenalter beim Start ${x.tyre_age_at_start ?? '?'}</title></rect>`;
+          svg += `<rect x="${x1}" y="${y}" width="${Math.max(2, x2 - x1 - 2)}" height="${rowH - 6}" rx="4" style="fill:${c}"><title>${esc(dname(n))}: ${esc(x.compound)} · Runde ${x.lap_start}–${x.lap_end} · Reifenalter beim Start ${x.tyre_age_at_start ?? '?'}</title></rect>`;
         });
       });
       for (let l = 0; l <= maxLap; l += 10) svg += `<text x="${X(l || 1)}" y="${H - 4}" text-anchor="middle">${l || 1}</text>`;
@@ -984,7 +1059,7 @@ views.analysis.after = async (view) => {
 
     // Rennleitung
     const rcHtml = rc.length ? `<div class="card"><h2>Rennleitung</h2><div class="rc-list">${rc.map(m => {
-      const fc = { GREEN: '#3ddc84', YELLOW: '#ffd12e', 'DOUBLE YELLOW': '#ffd12e', RED: '#ff3b3b', BLUE: '#2f8cff', CHEQUERED: '#fff', CLEAR: '#3ddc84' }[m.flag] || 'var(--muted)';
+      const fc = { GREEN: 'var(--f-green)', YELLOW: 'var(--f-yellow)', 'DOUBLE YELLOW': 'var(--f-yellow)', RED: 'var(--f-red)', BLUE: 'var(--f-blue)', CHEQUERED: 'var(--f-white)', CLEAR: 'var(--f-green)' }[m.flag] || 'var(--muted)';
       return `<div><span class="muted small">${m.lap_number ? 'R' + m.lap_number + ' · ' : ''}${new Date(m.date).toLocaleTimeString('de-DE')}</span><br>
         <span class="rc-flag" style="color:${fc}">${esc(m.flag || m.category || '')}</span> ${esc(m.message)}</div>`;
     }).join('')}</div></div>` : '';
@@ -1061,7 +1136,7 @@ function initSeasonSelect() {
   if (!years.includes(+state.season)) { state.season = String(NOW_YEAR); sel.value = state.season; }
   sel.onchange = () => {
     state.season = sel.value;
-    localStorage.setItem('f1:season', state.season);
+    remember('f1:season', state.season);
     const keep = ['overview', 'calendar', 'standings', 'teamstandings', 'drivers', 'teams', 'circuits', 'analysis', 'champions', 'duel', 'compare', 'telemetry', 'news', 'live'];
     const target = '#/' + (keep.includes(state.route) ? state.route : 'overview');
     if (location.hash === target) render(); else location.hash = target;

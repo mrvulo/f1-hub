@@ -51,8 +51,8 @@ views.overview.after = (...a) => { overviewAfter?.(...a); banner(); };
 
 // ---------------------------------------------------------------- Live-Timing
 const TRACK = {
-  1: ['Grün', '#3ddc84'], 2: ['Gelb', '#ffd12e'], 4: ['Safety Car', '#ffb300'], 5: ['Rote Flagge', '#ff3b3b'],
-  6: ['Virtual Safety Car', '#ffb300'], 7: ['VSC endet', '#ffd12e'],
+  1: ['Grün', 'var(--f-green)'], 2: ['Gelb', 'var(--f-yellow)'], 4: ['Safety Car', 'var(--f-amber)'], 5: ['Rote Flagge', 'var(--f-red)'],
+  6: ['Virtual Safety Car', 'var(--f-amber)'], 7: ['VSC endet', 'var(--f-yellow)'],
 };
 const SESSION_STATUS = { Inactive: 'Noch nicht gestartet', Started: 'Läuft', Aborted: 'Unterbrochen', Finished: 'Beendet', Finalised: 'Abgeschlossen', Ends: 'Beendet' };
 const SESSION_DE = { Race: 'Rennen', Qualifying: 'Qualifying', 'Sprint Qualifying': 'Sprint-Qualifying', Sprint: 'Sprint', 'Practice 1': '1. Training', 'Practice 2': '2. Training', 'Practice 3': '3. Training' };
@@ -257,7 +257,7 @@ function drawLive() {
   const rows = liveTab === 'timing' ? timingRows(d, isRace, isQuali) : '';
 
   const rcm = [...(d.RaceControlMessages || [])].reverse().map(m => {
-    const fc = { GREEN: '#3ddc84', YELLOW: '#ffd12e', 'DOUBLE YELLOW': '#ffd12e', RED: '#ff3b3b', BLUE: '#2f8cff', CHEQUERED: '#fff', CLEAR: '#3ddc84' }[m.Flag] || 'var(--muted)';
+    const fc = { GREEN: 'var(--f-green)', YELLOW: 'var(--f-yellow)', 'DOUBLE YELLOW': 'var(--f-yellow)', RED: 'var(--f-red)', BLUE: 'var(--f-blue)', CHEQUERED: 'var(--f-white)', CLEAR: 'var(--f-green)' }[m.Flag] || 'var(--muted)';
     return `<div><span class="muted small">${m.Lap ? 'R' + m.Lap + ' · ' : ''}${new Date(m.Utc + (m.Utc.endsWith('Z') ? '' : 'Z')).toLocaleTimeString('de-DE')}</span><br>
       <span class="rc-flag" style="color:${fc}">${esc(m.Flag || m.Category || '')}</span> ${esc(m.Message)}</div>`;
   }).join('');
@@ -275,7 +275,7 @@ function drawLive() {
       <div>
         <div class="kicker">${active ? '<span class="live-dot"></span>Live' : 'Letzte Session'} · ${esc(info.Meeting?.Name || '')}</div>
         <h1>${esc(SESSION_DE[info.Name] || info.Name || '')}</h1>
-        <div class="muted small">${esc(info.Meeting?.Circuit?.ShortName || '')} · ${esc(SESSION_STATUS[st] || st || '')}${connected ? '' : ' · <span style="color:#ff5a5a">Verbindung zum F1-Server getrennt</span>'}</div>
+        <div class="muted small">${esc(info.Meeting?.Circuit?.ShortName || '')} · ${esc(SESSION_STATUS[st] || st || '')}${connected ? '' : ' · <span style="color:var(--bad)">Verbindung zum F1-Server getrennt</span>'}</div>
       </div>
       <div class="live-chips">
         <div class="chip" style="border-color:${ts[1]};color:${ts[1]}">⚑ ${esc(ts[0])}</div>
@@ -284,7 +284,7 @@ function drawLive() {
       </div>
     </div>
     ${weatherStrip(w)}
-    ${active ? '' : `<p class="note">Gerade läuft keine Session. Angezeigt wird der letzte Stand von ${esc(info.Meeting?.Name || '')} – ${esc(SESSION_DE[info.Name] || info.Name || '')}. Sobald die nächste Session startet, erscheint oben im Menü „● Live“.</p>`}
+    ${active ? '' : `<p class="note">Gerade läuft keine Session. Angezeigt wird der letzte Stand von ${esc(info.Meeting?.Name || '')} – ${esc(SESSION_DE[info.Name] || info.Name || '')}. Sobald die nächste Session startet, erscheint in der Seitenleiste „Live“.</p>`}
     <div class="live-tabs">
       <button data-tab="timing" class="${liveTab === 'timing' ? 'active' : ''}">Zeiten</button>
       <button data-tab="stints" class="${liveTab === 'stints' ? 'active' : ''}">Stints</button>

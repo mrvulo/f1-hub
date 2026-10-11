@@ -36,3 +36,7 @@ Format: Datum · Entscheidung · Quelle (Zitat / Commit / assumed) · Feature
 - 2026-10-11 · Gestaltung und Funktionsumfang an app.formula1dashboard.com orientieren · user: „du kannst ddir hier viel abschauen von der gestaltung wie was er da alles hat will ich auch so" · F033–F043
 - 2026-10-11 · assumed · Fotos und Logos von dort nicht übernehmen – sie liegen auf deren Server; Fahrerfotos weiter aus OpenF1, Teams über Farben · F034
 - 2026-10-11 · Alle elf Vorschläge umsetzen, Reihenfolge: Design zuerst, dann Fahrerkarten und Startseite, dann die Statistikseiten, die handgepflegten zuletzt · user: „alle" · F033–F043
+- 2026-10-11 · Entwurf abgenommen, App so umbauen · user: „passt, bau das design so um" · F033
+- 2026-10-11 · assumed · Unter 1100 px wird die Leiste zur Schublade – darunter passt die Live-Tabelle neben der offenen Leiste nicht (gemessen) · F033 · I-03
+- 2026-10-11 · assumed · „Live" bleibt wie bisher nur während einer Session in der Leiste · F033
+- 2026-10-11 · assumed · Im hellen Thema werden zu helle Teamfarben abgedunkelt statt durch andere ersetzt; sie bleiben erkennbar · F033
