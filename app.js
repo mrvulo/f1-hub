@@ -900,7 +900,7 @@ function ensureChampions() {
   return (champsReady ||= (async () => {
     await loadHistory();
     const add = (y, d, c) => {
-      if (d) CHAMPIONS.d[y] = [d.Driver.driverId, `${d.Driver.givenName} ${d.Driver.familyName}`, d.Driver.nationality, d.Constructors.at(-1)?.name || '', d.points, d.wins];
+      if (d) CHAMPIONS.d[y] = [d.Driver.driverId, `${d.Driver.givenName} ${d.Driver.familyName}`, d.Driver.nationality, d.Constructors.at(-1)?.name || '', d.points, d.wins, d.Constructors.at(-1)?.constructorId];
       if (c) CHAMPIONS.c[y] = [c.Constructor.constructorId, c.Constructor.name, c.points, c.wins];
     };
     for (let y = 1950; y <= HISTORY_LAST; y++) add(y, (await driverStandings(y))[0], (await teamStandings(y))[0]);
@@ -1180,25 +1180,42 @@ views.analysis.after = async (view) => {
 // ---------------------------------------------------------------- Weltmeister
 views.champions = async () => {
   await ensureChampions();
-  const tally = (map, idx) => {
+  // Titel zählen; bei Gleichstand steht vorn, wer sie zuerst beisammen hatte
+  const count = map => {
     const t = {};
-    for (const v of Object.values(map)) (t[v[0]] ||= { name: v[idx], n: 0, nat: v[2] }).n++;
-    return Object.entries(t).sort((a, b) => b[1].n - a[1].n);
+    for (const y of Object.keys(map).sort()) { const v = map[y], x = t[v[0]] ||= { id: v[0], years: [] }; x.years.push(y); x.v = v; }
+    return Object.values(t).sort((a, b) => b.years.length - a.years.length || a.years.at(-1) - b.years.at(-1));
   };
-  const topD = tally(CHAMPIONS.d, 1).slice(0, 10), topC = tally(CHAMPIONS.c, 1).slice(0, 10);
-  const years = Object.keys(CHAMPIONS.d).sort((a, b) => b - a);
+  const drivers = count(CHAMPIONS.d), teams = count(CHAMPIONS.c), years = Object.keys(CHAMPIONS.d).sort((a, b) => b - a);
+  const D = id => histDriver(HISTORY, id) || { driverId: id, givenName: '', familyName: Object.values(CHAMPIONS.d).find(v => v[0] === id)[1], nationality: '' };
+  const col = v => teamColor(v[6], v[3]);
+  const card = (x, big) => {
+    const d = D(x.id), n = x.years.length;
+    return `<div class="poster champ${big ? ' big' : ''}" style="--c:${col(x.v)}" onclick="showDriver('${esc(x.id)}')">
+      ${photoTag(photo(d))}<div class="p-pos">${n}× Weltmeister</div>
+      <div class="p-text"><div class="p-team">${natFlag(d.nationality)} ${esc(d.nationality)}</div><div class="p-first">${esc(d.givenName)}</div><div class="p-last">${esc(d.familyName)}</div>
+        <div class="p-years">${x.years.map(y => `<span>${y}</span>`).join('')}</div></div></div>`;
+  };
+  const head = (t, sub) => `<div class="sec-head"><h2>${t}</h2><span class="muted small">${sub}</span></div>`;
   const rows = years.map(y => {
-    const d = CHAMPIONS.d[y], c = CHAMPIONS.c[y];
-    return `<tr><td><b>${y}</b></td>
-      <td class="click" onclick="showDriver('${esc(d[0])}')" style="cursor:pointer">${natFlag(d[2])} ${esc(d[1])}</td>
-      <td class="muted">${esc(d[3])}</td><td class="num">${esc(d[4])}</td><td class="num">${esc(d[5])}</td>
-      <td style="cursor:${c ? 'pointer' : 'default'}" ${c ? `onclick="showTeam('${esc(c[0])}')"` : ''}>${c ? `<span class="teambar" style="background:${teamColor(c[0])}"></span>${esc(c[1])}` : '<span class="muted">–</span>'}</td></tr>`;
+    const v = CHAMPIONS.d[y], c = CHAMPIONS.c[y], d = D(v[0]), nth = drivers.find(x => x.id === v[0]).years.indexOf(y) + 1;
+    return `<div class="champ-year" style="--c:${col(v)}">
+      <b class="cy-year">${y}</b>
+      <div class="cy-drv" onclick="showDriver('${esc(v[0])}')">${avatar(d, col(v))}<div><div class="cy-name">${natFlag(d.nationality)} ${driverName(d)}</div>
+        <div class="small muted">${esc(v[3])} · ${esc(v[4])} Punkte · ${esc(v[5])} ${+v[5] === 1 ? 'Sieg' : 'Siege'}</div></div></div>
+      <span class="cy-nth">${nth}. Titel</span>
+      ${c ? `<div class="cy-team" onclick="showTeam('${esc(c[0])}')"><span class="small muted">Team-Weltmeister</span><div><span class="teambar" style="background:${teamColor(c[0])}"></span><b>${esc(c[1])}</b></div></div>` : '<div class="cy-team muted small">Team-WM erst ab 1958</div>'}</div>`;
   }).join('');
-  const list = (arr, fn) => `<table>${arr.map(([id, v], i) => `<tr class="click" onclick="${fn}('${esc(id)}')"><td class="pos">${i + 1}</td><td>${v.nat && NAT[v.nat] ? natFlag(v.nat) + ' ' : ''}${esc(v.name)}</td><td class="num"><b>${v.n}</b></td></tr>`).join('')}</table>`;
-  return `<h1>Weltmeister</h1><p class="sub">Alle Champions seit 1950 (Konstrukteurswertung seit 1958). Eine laufende Saison erscheint, sobald ihr letztes Rennen gefahren ist.</p>
-    <div class="grid g2"><div class="card"><h2>Meiste Fahrertitel</h2>${list(topD, 'showDriver')}</div>
-    <div class="card"><h2>Meiste Konstrukteurstitel</h2>${list(topC, 'showTeam')}</div></div>
-    <div class="card section table-wrap"><table><thead><tr><th>Jahr</th><th>Fahrer-Weltmeister</th><th>Team</th><th class="num">Punkte</th><th class="num">Siege</th><th>Konstrukteurs-Weltmeister</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const max = teams[0]?.years.length || 1;
+  return `<h1>Weltmeister</h1><p class="sub">${drivers.length} Fahrer haben seit 1950 den Titel geholt. Klick öffnet das Profil. Eine laufende Saison erscheint nach ihrem letzten Rennen.</p>
+    <div class="tabs champ-jump"><button data-to="cp-titles">Meiste Titel</button><button data-to="cp-years">Jahr für Jahr</button><button data-to="cp-teams">Teams</button></div>
+    <section id="cp-titles">${head('Wer hat wie viele Titel', `${years.length} Saisons`)}<div class="posters trio">${drivers.slice(0, 3).map(x => card(x, true)).join('')}</div>
+      <div class="posters small-posters">${drivers.slice(3).map(x => card(x)).join('')}</div></section>
+    <section id="cp-years">${head('Jahr für Jahr', 'neueste zuerst')}${rows}</section>
+    <section id="cp-teams">${head('Titel der Teams', 'Konstrukteurs-WM seit 1958')}${teams.map(x => `<div class="rank" style="--c:${teamColor(x.id)};--w:${x.years.length / max * 100}%" onclick="showTeam('${esc(x.id)}')"><b>${x.years.length}×</b><span><b>${esc(x.v[1])}</b></span><small class="muted">${x.years.join(', ')}</small></div>`).join('')}</section>`;
+};
+views.champions.after = view => {
+  $('.champ-jump', view).onclick = e => { const id = e.target.dataset.to; if (id) scrollTo({ top: $('#' + id).getBoundingClientRect().top + scrollY - 70, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
 };
 
 // ---------------------------------------------------------------- Start

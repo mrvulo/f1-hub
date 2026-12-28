@@ -11,7 +11,7 @@ Status: idea · planned · building · review · test-im-browser · done · drop
 | F004 | Fahrer- und Teamprofile | done | — | app.js |
 | F005 | Strecken mit Siegerhistorie und Karte | done | — | app.js (`showCircuit`) |
 | F006 | Analyse: Reifenstrategien und Rundenzeiten | done | — | app.js |
-| F007 | Weltmeister | done | — | app.js, history.js |
+| F007 | Weltmeister: eigener Menüpunkt, Titelzahl je Fahrer mit Foto und Jahren, Jahr für Jahr, Teamtitel | test-im-browser | — | app.js (`views.champions`), history.js |
 | F008 | Desktop-Verknüpfung „F1 Hub" mit eigenem Icon | done | — | f1hub.ico, icon*.png |
 | F009 | Live-Timing: Zeitentabelle, Rennleitung, Boxenfunk | done | — | live.js, server/src/livetiming.js |
 | F010 | News aus sechs RSS-Feeds | done | — | live.js, server/src/news.js |
