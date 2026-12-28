@@ -70,6 +70,7 @@ for (const e of tables.sessionentry) {
   statuses[e.status] = (statuses[e.status] || 0) + 1;
   const re = entries.get(e.round_entry_id), t = td.get(re.team_driver_id), year = seasons.get(rounds.get(re.round_id).season_id).year;
   const own = yr(year).d[t.driver_id] ||= { teams: [] };
+  const nr = +rounds.get(re.round_id).number; own.last ||= {}; own.last[t.team_id] = Math.max(own.last[t.team_id] || 0, nr);
   if (!own.teams.includes(t.team_id)) own.teams.push(t.team_id);
   yr(year).t[t.team_id] ||= {};
   if (e.position === '1') winner[re.round_id] ||= [t.driver_id, t.team_id];
@@ -90,7 +91,7 @@ console.log('Statuswerte in Rennen:', JSON.stringify(statuses));
 const used = [...new Set(Object.values(Y).flatMap(y => Object.keys(y.d)))];
 const title = d => { const m = /\/wiki\/([^#?]+)/.exec(d.wikipedia || ''); return m ? decodeURIComponent(m[1]).replace(/_/g, ' ') : ''; };
 // Von Hand aussortiert: Unfallbilder und Treffer, die nicht den Fahrer oder sein Auto zeigen
-const SKIP = /brancard|car_fire|AJS_7R|Speedway_Museum_\(51010747627|Kuzma-Offy/;
+const SKIP = /brancard|car_fire|AJS_7R|Speedway_Museum_(\(|%28)51010747627|Kuzma-Offy/;
 const photos = {};
 if (old) for (const [ref, x] of Object.entries(old.d)) if (x[7] && !SKIP.test(x[7])) photos[ref] = x[7];
 // Nur der wechselnde Teil der Adresse; ein ! davor heißt: Original, weil das Bild kleiner als 500 px ist
@@ -111,7 +112,7 @@ for (const id of used) { const x = drivers.get(id), c = D[id] || dr(id); d[ref(i
 for (const id of new Set(Object.values(Y).flatMap(v => [...Object.keys(v.t), ...Object.values(v.d).flatMap(z => z.teams)]))) { const x = teams.get(id), c = T[id] || tm(id); t[tref(id)] = [x.name, x.nationality, [c.starts, c.wins, c.pod, c.poles]]; }
 const rank = v => (v.pos === '' || v.pos == null ? 999 : +v.pos);
 for (const [year, v] of Object.entries(Y)) y[year] = [
-  Object.entries(v.d).sort((a, b) => rank(a[1]) - rank(b[1]) || (b[1].pts || 0) - (a[1].pts || 0)).map(([id, x]) => [ref(id), x.teams.map(tref).join('+'), x.pos || '', x.wins || '', x.pts || ''].join(':').replace(/:+$/, '')).join(' '),
+  Object.entries(v.d).sort((a, b) => rank(a[1]) - rank(b[1]) || (b[1].pts || 0) - (a[1].pts || 0)).map(([id, x]) => [ref(id), [...x.teams].sort((p, q) => x.last[p] - x.last[q]).map(tref).join('+'), x.pos || '', x.wins || '', x.pts || ''].join(':').replace(/:+$/, '')).join(' '),
   Object.entries(v.t).filter(([, x]) => x.pos != null).sort((a, b) => rank(a[1]) - rank(b[1])).map(([id, x]) => [tref(id), x.pos || '', x.wins || '', x.pts || ''].join(':').replace(/:+$/, '')).join(' ')];
 // Kalender mit Siegern: Datum (MM-TT), Rennname, Strecke, Sprint, Fahrer, Team
 const circuits = by('circuit'), c = {}, r = {};

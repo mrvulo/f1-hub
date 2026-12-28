@@ -125,7 +125,16 @@ async function getJSON(url, ttl, queue) {
 const ttlFor = season => (+season <= HISTORY_LAST || +season < NOW_YEAR ? 30 * DAY : 10 * MIN);
 
 async function erg(path, ttl = ttlFor(state.season)) {
-  return (await getJSON(API + path, ttl, ergQ)).MRData;
+  return fixTeamNames((await getJSON(API + path, ttl, ergQ)).MRData);
+}
+// Die Datenbank führt „RB F1 Team", das Live-Timing „Racing Bulls": überall die Namen von formula1.com
+const TEAM_NAMES = { red_bull: 'Red Bull Racing', rb: 'Racing Bulls', alpine: 'Alpine', haas: 'Haas F1 Team', cadillac: 'Cadillac' };
+function fixTeamNames(x) {
+  if (x && typeof x === 'object') {
+    if (TEAM_NAMES[x.constructorId]) x.name = TEAM_NAMES[x.constructorId];
+    for (const k in x) if (k !== 'Laps') fixTeamNames(x[k]);
+  }
+  return x;
 }
 
 // Blättert durch alle Seiten (Jolpica liefert max. 100 Zeilen pro Anfrage) und führt Rennen zusammen
@@ -276,21 +285,38 @@ function rememberPeople(list) {
 async function loadPeople() {
   try { rememberPeople(await of1('/drivers?session_key=latest', DAY)); } catch {}
 }
-// Foto eines Fahrers: für die letzten beiden Saisons das freigestellte von F1, sonst ein freies aus Wikipedia
+// Offizielles Porträt im Rennanzug der Saison. Die Adresse ergibt sich aus Jahr, Team und Name; das von
+// OpenF1 verlinkte Bild ist veraltet (Anzüge von 2025) und fehlt bei Neulingen ganz (R-19)
+const plain = s => String(s || '').normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+function portrait(d, team, y = +state.season) {
+  if (y < 2026 || !team) return null;
+  const t = plain(team.name), c = plain(d.givenName).slice(0, 3) + plain(d.familyName).slice(0, 3) + '01';
+  return `https://media.formula1.com/image/upload/c_fill,w_640,h_640,g_north/q_auto/v1740000001/common/f1/${y}/${t}/${c}/${y}${t}${c}right.webp`;
+}
+const seasonTeam = id => (typeof HISTORY === 'undefined' ? null : mainTeam(histDrivers(HISTORY, state.season).find(x => x.Driver.driverId === id)));
+// Foto eines Fahrers: ab 2026 das offizielle Porträt, 2025 das von OpenF1, sonst ein freies aus Wikipedia
 const wikiPhoto = p => (!p ? null : p[0] === '!' ? 'https://upload.wikimedia.org/wikipedia/commons/' + p.slice(1)
   : p[0] === '?' ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p.slice(1))}?width=500`
   : `https://upload.wikimedia.org/wikipedia/commons/thumb/${p}/500px-${p.split('/').pop()}`);
-function photo(driver) {
+function photo(driver, team = seasonTeam(driver.driverId)) {
   const f1 = of1People[driver.code]?.headshot, cut = f1 && !/d_driver_fallback_image\.png$/.test(f1) ? f1.replace('/1col/', '/4col/') : null;
   const old = typeof HISTORY === 'undefined' ? null : wikiPhoto(HISTORY.d[driver.driverId]?.[7]);
-  const src = +state.season >= NOW_YEAR - 1 ? cut || old : old || cut;
+  const now = portrait(driver, team);
+  if (now) return { src: now, cut: true, alt: old };
+  const src = +state.season === 2025 ? cut || old : old || cut;
   return src && { src, cut: src === cut };
 }
 const HELMET = '<svg class="p-helmet" viewBox="0 0 64 64" aria-hidden="true"><path class="shell" d="M7 37C6 19 18 7 34 7c14 0 23 10 24 23l1 15c0 6-3 9-9 9H33c-4 0-6-2-8-5l-3-5H12c-3 0-5-3-5-7z"/><path class="visor" d="M59 26H36c-5 0-8 3-8 7 0 5 4 8 9 8h22z"/><path class="line" d="M12 22c8-7 20-10 34-8"/></svg>';
-const photoTag = p => (p ? `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}" alt="" loading="lazy" onerror="this.outerHTML=HELMET">` : HELMET);
+// Fehlt das Porträt, kommt das freie Foto, danach der Helm (Plakate) oder nichts (kleine Bilder)
+window.photoFail = (el, rest = '') => {
+  if (!el.dataset.alt) { el.outerHTML = rest; return; }
+  el.className = 'wiki'; el.src = el.dataset.alt; delete el.dataset.alt;
+};
+const photoImg = (p, more) => `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}"${p.alt ? ` data-alt="${esc(p.alt)}"` : ''} alt="" loading="lazy" ${more}>`;
+const photoTag = p => (p ? photoImg(p, 'onerror="photoFail(this,HELMET)"') : HELMET);
 // Fahrerkarte im Plakatformat: Startseite und Fahrerliste
 function poster(d, { big = false, sub = '' } = {}) {
-  const team = d.Constructors.at(-1), col = teamColor(team?.constructorId), img = photoTag(photo(d.Driver));
+  const team = mainTeam(d), col = teamColor(team?.constructorId), img = photoTag(photo(d.Driver, team));
   return `<div class="poster${big ? ' big' : ''}" style="--c:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
     <span class="p-num">${esc(d.Driver.permanentNumber || '')}</span>
     ${img}
@@ -302,7 +328,7 @@ function poster(d, { big = false, sub = '' } = {}) {
 function avatar(driver, color) {
   const p = photo(driver);
   const ini = (driver.code || driver.familyName.slice(0, 3)).toUpperCase();
-  const img = p ? `<img src="${esc(p.src)}" alt="" loading="lazy" onload="this.previousElementSibling.hidden=true" onerror="this.remove()">` : '';
+  const img = p ? photoImg(p, 'onload="this.previousElementSibling.hidden=true" onerror="photoFail(this)"') : '';
   // Initialen weiß oder dunkel, je nachdem, was auf dem Grund mehr Kontrast hat. Ein neutraler Grund
   // (var(--panel2)) ist im hellen Thema fast weiß – dort braucht es die Textfarbe des Themas
   const l = luminance(color);
@@ -440,7 +466,11 @@ const loadHistory = () => (historyReady ||= new Promise((ok, fail) => {
 }));
 // Einträge aus history.js in der Form, die auch Jolpica liefert – so merkt der Rest der App keinen Unterschied
 const histDriver = (H, id) => { const d = H.d[id]; return d && { driverId: id, givenName: d[0], familyName: d[1], nationality: d[2], dateOfBirth: d[3], url: d[4] ? 'https://en.wikipedia.org/wiki/' + encodeURIComponent(d[4].replace(/ /g, '_')) : '', permanentNumber: d[6], code: d[8] }; };
-const histTeam = (H, id) => { const t = H.t[id]; return { constructorId: id, name: t?.[0] || id, nationality: t?.[1] || '' }; };
+const histTeam = (H, id) => { const t = H.t[id]; return { constructorId: id, name: TEAM_NAMES[id] || t?.[0] || id, nationality: t?.[1] || '' }; };
+// Teams eines Fahrers stehen in der Reihenfolge ihres letzten Rennens: das letzte ist sein Team, die
+// anderen waren Aushilfen (Lawson fuhr 2026 drei Rennen für Red Bull)
+const mainTeam = d => d?.Constructors.at(-1);
+const teamText = d => esc(mainTeam(d)?.name || '') + (d.Constructors.length > 1 ? ` <span class="muted small">(auch ${d.Constructors.slice(0, -1).map(c => esc(c.name)).join(', ')})</span>` : '');
 const histDrivers = (H, y) => (H.y[y]?.[0] || '').split(' ').filter(Boolean).map(x => {
   const [id, teams, pos = '', wins, pts] = x.split(':');
   return { position: pos, positionText: pos || '–', wins: wins || '0', points: pts || '0', Driver: histDriver(H, id), Constructors: teams.split('+').filter(Boolean).map(t => histTeam(H, t)) };
@@ -448,7 +478,15 @@ const histDrivers = (H, y) => (H.y[y]?.[0] || '').split(' ').filter(Boolean).map
 // Alle, die in einer Saison angetreten sind – auch ohne WM-Platz
 const seasonField = async season => (+season <= HISTORY_LAST ? histDrivers(await loadHistory(), season) : driverStandings(season));
 const driverStandings = async season => +season <= HISTORY_LAST ? histDrivers(await loadHistory(), season).filter(d => d.position) : erg(`/${season}/driverstandings.json?limit=100`, ttlFor(season))
-  .then(md => md.StandingsTable.StandingsLists[0]?.DriverStandings || []);
+  .then(async md => {
+    const ds = md.StandingsTable.StandingsLists[0]?.DriverStandings || [];
+    if (ds.some(d => d.Constructors.length > 1)) {
+      const last = await erg(`/${season}/last/results.json?limit=100`, ttlFor(season)).catch(() => null);
+      const now = Object.fromEntries((last?.RaceTable.Races[0]?.Results || []).map(r => [r.Driver.driverId, r.Constructor.constructorId]));
+      for (const d of ds) d.Constructors.sort((a, b) => (a.constructorId === now[d.Driver.driverId]) - (b.constructorId === now[d.Driver.driverId]));
+    }
+    return ds;
+  });
 const teamStandings = async season => +season <= HISTORY_LAST ? ((await loadHistory()).y[season]?.[1] || '').split(' ').filter(Boolean).map(x => {
   const [id, pos = '', wins, pts] = x.split(':');
   return { position: pos, positionText: pos || '–', wins: wins || '0', points: pts || '0', Constructor: histTeam(HISTORY, id) };
@@ -697,7 +735,7 @@ views.standings = async () => {
     return `<tr class="click" onclick="showDriver('${esc(d.Driver.driverId)}')">
       <td class="pos">${esc(d.positionText)}</td>
       <td><span class="drv"><span class="teambar" style="background:${col}"></span>${natFlag(d.Driver.nationality)} ${driverName(d.Driver)}</span></td>
-      <td class="muted">${d.Constructors.map(c => esc(c.name)).join(' / ')}</td>
+      <td class="muted">${esc(mainTeam(d)?.name || '')}</td>
       <td class="num">${esc(d.wins)}</td>
       <td style="width:22%"><div class="bar"><i style="width:${(+d.points / max) * 100}%;background:${col}"></i></div></td>
       <td class="num"><b>${esc(d.points)}</b></td><td class="num muted">${gap}</td></tr>`;
@@ -728,7 +766,7 @@ views.teamstandings = async () => {
   const max = +cs[0].points || 1;
   const rows = cs.map((c, i) => {
     const col = teamColor(c.Constructor.constructorId);
-    const drivers = ds.filter(d => d.Constructors.some(x => x.constructorId === c.Constructor.constructorId)).map(d => esc(d.Driver.familyName)).join(', ');
+    const drivers = ds.filter(d => mainTeam(d)?.constructorId === c.Constructor.constructorId).map(d => esc(d.Driver.familyName)).join(', ');
     return `<tr class="click" onclick="showTeam('${esc(c.Constructor.constructorId)}')">
       <td class="pos">${esc(c.positionText)}</td>
       <td><span class="teambar" style="background:${col}"></span>${natFlag(c.Constructor.nationality)} <b>${esc(c.Constructor.name)}</b></td>
@@ -880,10 +918,10 @@ views.teams = async () => {
   if (!cs.length) return `<h1>Teams ${esc(s)}</h1><p class="muted">Keine Daten.</p>`;
   const cards = cs.map(c => {
     const id = c.Constructor.constructorId, col = teamColor(id);
-    const drivers = ds.filter(d => d.Constructors.some(x => x.constructorId === id));
+    const drivers = ds.filter(d => mainTeam(d)?.constructorId === id);
     return `<div class="team-card" style="--c:${col}" onclick="showTeam('${esc(id)}')">
       <div class="p-pos">${esc(c.positionText)}</div>
-      <div class="t-photos">${drivers.slice(0, 2).map(d => photo(d.Driver)).filter(Boolean).map(p => `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}" alt="" loading="lazy" onerror="this.remove()">`).join('')}</div>
+      <div class="t-photos">${drivers.slice(0, 2).map(d => photo(d.Driver, mainTeam(d))).filter(Boolean).map(p => photoImg(p, 'onerror="photoFail(this)"')).join('')}</div>
       <div class="p-text"><div class="p-team">${natFlag(c.Constructor.nationality)} ${esc(c.Constructor.nationality)}</div><div class="p-last">${esc(c.Constructor.name)}</div>
         <div class="p-pts"><b>${esc(c.points)}</b> Punkte · <b>${esc(c.wins)}</b> Siege</div>
         <div class="small muted">${drivers.map(d => `${esc(d.Driver.familyName)} ${esc(d.points)}`).join(' · ')}</div></div></div>`;
@@ -963,14 +1001,14 @@ window.showDriver = async id => {
     const [st, list] = await Promise.all([careerStats('drivers', id), seasonHistory('drivers', id)]);
     if (my !== modalSeq) return;
     const titles = titleYears('drivers', id), last = list[0]?.row, col = teamColor(last?.Constructors.at(-1)?.constructorId);
-    openModal(`<div class="profile" style="--c:${col}">${photoTag(photo(info))}<span class="p-num">${esc(info.permanentNumber || '')}</span>
-        <div class="p-text"><div class="p-team">${natFlag(info.nationality)} ${esc(info.nationality)}${last ? ' · ' + esc(last.Constructors.map(c => c.name).join(' / ')) : ''}</div>
+    openModal(`<div class="profile" style="--c:${col}">${photoTag(photo(info, mainTeam(list.find(x => +x.y === +state.season)?.row)))}<span class="p-num">${esc(info.permanentNumber || '')}</span>
+        <div class="p-text"><div class="p-team">${natFlag(info.nationality)} ${esc(info.nationality)}${last ? ' · ' + esc(mainTeam(last)?.name || '') : ''}</div>
           <div class="p-first">${esc(info.givenName)}</div><div class="p-last">${esc(info.familyName)}</div>
           <div class="p-pts">${info.dateOfBirth ? `Geboren ${fmtDY.format(new Date(info.dateOfBirth))}${list[0] && +list[0].y >= NOW_YEAR - 1 ? ` (${age(info.dateOfBirth)} Jahre)` : ''}` : ''}</div></div></div>
       ${titles.length ? `<p class="p-titles">🏆 Weltmeister ${titles.join(', ')}</p>` : ''}
       ${statsGrid(st, 'drivers')}
       <h3>Saison für Saison</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Team</th><th class="num">WM</th><th class="num">Siege</th><th class="num">Punkte</th></tr></thead><tbody>${list.map(({ y, row }) =>
-        `<tr><td><b>${esc(y)}</b></td><td><span class="teambar" style="background:${teamColor(row.Constructors.at(-1)?.constructorId)}"></span>${row.Constructors.map(c => esc(c.name)).join(' / ')}</td><td class="num">${row.position ? 'P' + esc(row.position) : '–'}</td><td class="num">${+row.wins || ''}</td><td class="num">${esc(row.points)}</td></tr>`).join('')}</tbody></table></div>
+        `<tr><td><b>${esc(y)}</b></td><td><span class="teambar" style="background:${teamColor(row.Constructors.at(-1)?.constructorId)}"></span>${teamText(row)}</td><td class="num">${row.position ? 'P' + esc(row.position) : '–'}</td><td class="num">${+row.wins || ''}</td><td class="num">${esc(row.points)}</td></tr>`).join('')}</tbody></table></div>
       ${info.url ? `<p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel und Bildquelle →</a></p>` : ''}`);
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 };

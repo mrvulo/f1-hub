@@ -72,6 +72,11 @@ Ohne Messung sind die Grenzen je Sektor gleichmäßig verteilt (`g: 1`), dort is
 - `Duration` ist die **Durchfahrtszeit der Boxengasse** (in Singapur rund 24 s), nicht die Standzeit (rund 2,5 s).
 - Der erste Snapshot enthält nur den jeweils letzten Stopp. Nach einem Server-Neustart mitten in einer Session fehlen die Stopps davor.
 
+## Offizielle Porträts (media.formula1.com)
+
+`common/f1/<Jahr>/<team>/<kürzel>/<Jahr><team><kürzel>right.webp`, team = Name ohne Leerzeichen (`racingbulls`, `haasf1team`), kürzel = je drei Buchstaben Vor- und Nachname + `01` (`arvlin01`).
+Am 2026-12-29 für alle 25 Fahrer der Saison 2026 geprüft. Ob 2027 dasselbe Muster gilt, zeigt sich im Februar; sonst greift das freie Foto.
+
 ## Wikipedia, Wikidata, Wikimedia Commons
 
 Freie Fotos der Fahrer (`pageimages` mit `pilicense=free`, sonst Wikidata P18, sonst andere Sprachen). Nur beim Bauen abgefragt,
