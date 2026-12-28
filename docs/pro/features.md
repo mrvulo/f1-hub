@@ -11,7 +11,7 @@ Status: idea · planned · building · review · test-im-browser · done · drop
 | F004 | Fahrer- und Teamprofile | done | — | app.js |
 | F005 | Strecken mit Siegerhistorie und Karte | done | — | app.js (`showCircuit`) |
 | F006 | Analyse: Reifenstrategien und Rundenzeiten | done | — | app.js |
-| F007 | Weltmeister | done | — | champions.js |
+| F007 | Weltmeister | done | — | app.js, history.js |
 | F008 | Desktop-Verknüpfung „F1 Hub" mit eigenem Icon | done | — | f1hub.ico, icon*.png |
 | F009 | Live-Timing: Zeitentabelle, Rennleitung, Boxenfunk | done | — | live.js, server/src/livetiming.js |
 | F010 | News aus sechs RSS-Feeds | done | — | live.js, server/src/news.js |
@@ -54,6 +54,7 @@ Status: idea · planned · building · review · test-im-browser · done · drop
 | F047 | Kalender der neuen Saison aus OpenF1, bis Jolpica ihn hat | test-im-browser | — | app.js (`of1Schedule`) |
 | F048 | Streckenformen in Kalender, Streckenliste und Startseite | test-im-browser | — | tracks.js, map.js |
 | F049 | Neues Gesicht: Kopfnavigation mit Unterzeile, Anthrazit/Rot, Plakate mit großen Fahrerfotos, echte Autos auf der Startseite (`homeMap`) | test-im-browser | — | index.html, style.css, app.js, replay.js |
+| F050 | Alle Fahrer seit 1950 mit Foto, Profile und alte Saisons ohne Wartezeit | test-im-browser | — | history.js, tools/build-history.mjs, app.js |
 
 F026: Live-Telemetrie bietet `/signalrcore` nicht an, `/signalr` antwortet mit `401` (I-06). F027 widerspricht I-01. F025 ist durch F045 ersetzt.
 

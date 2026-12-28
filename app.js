@@ -6,6 +6,8 @@ const OF1 = 'https://api.openf1.org/v1';
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const NOW_YEAR = new Date().getFullYear();
 // Bis Ende Februar gibt es im neuen Jahr nichts zu sehen – dann ist die Vorsaison die Startansicht
+// Bis zu dieser Saison steht alles in history.js (tools/build-history.mjs), spätere fragt die App ab
+const HISTORY_LAST = 2026;
 const HOME_SEASON = String(new Date().getMonth() < 2 ? NOW_YEAR - 1 : NOW_YEAR);
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -58,26 +60,30 @@ const Cache = {
   },
 };
 
-// Abfragen starten mit Mindestabstand, laufen aber nebeneinander – so bleiben die Rate-Limits der
-// freien APIs gewahrt, ohne dass jede Antwort auf die vorige wartet
+// Eine Schlange je Quelle: Abfragen starten mit Mindestabstand und laufen dann nebeneinander. Bremst die
+// Gegenseite (429), steht die ganze Schlange still, und die gebremste Abfrage kommt vorn wieder hinein –
+// früher wiederholte jede für sich, alle gleichzeitig, und löste damit die nächste Sperre aus (R-17).
 // perMinute: gleitendes Fenster; die Zeiten stehen im sessionStorage, damit Neuladen es nicht umgeht
 function makeQueue(gapMs, perMinute = Infinity, key = '') {
-  let free = 0, log = [];
-  // Künftige Plätze gehörten zu Abfragen der alten Seite, die nie losliefen
+  const jobs = [];
+  let free = 0, busy = false, log = [];
   try { log = (JSON.parse(sessionStorage.getItem(key)) || []).filter(t => t <= Date.now()); } catch {}
-  const q = async fn => {
-    const now = Date.now();
-    log = log.filter(t => t > now - 60e3);
-    let at = Math.max(now, free);
-    if (log.length >= perMinute) at = Math.max(at, log[log.length - perMinute] + 60.5e3);
-    free = at + gapMs;
-    log.push(at);
-    if (key) try { sessionStorage.setItem(key, JSON.stringify(log)); } catch {}
-    q.until = at;
-    if (at > now) await sleep(at - now);
-    return fn();
-  };
-  // Die Gegenseite bremst trotzdem (z. B. zweiter Tab): alle folgenden Abfragen warten mit
+  async function pump() {
+    if (busy) return;
+    busy = true;
+    while (jobs.length) {
+      const now = Date.now();
+      log = log.filter(t => t > now - 60e3);
+      const at = Math.max(free, log.length >= perMinute ? log[log.length - perMinute] + 60.5e3 : 0);
+      q.until = at;
+      if (at > now) { await sleep(Math.min(at - now, 1000)); continue; }
+      free = now + gapMs;
+      if (key) { log.push(now); try { sessionStorage.setItem(key, JSON.stringify(log)); } catch {} }
+      jobs.shift()();
+    }
+    busy = false;
+  }
+  const q = (fn, first = false) => new Promise((ok, fail) => { jobs[first ? 'unshift' : 'push'](() => fn().then(ok, fail)); pump(); });
   q.pause = ms => { free = Math.max(free, Date.now() + ms); q.until = free; };
   q.until = 0;
   return q;
@@ -90,34 +96,33 @@ async function getJSON(url, ttl, queue) {
   const cached = Cache.get(url);
   if (cached) return cached;
   if (inflight.has(url)) return inflight.get(url);
-  const p = queue(async () => {
-    for (let attempt = 0; ; attempt++) {
+  const again = Symbol();
+  const attempt = async n => {
+    const d = await queue(async () => {
       let r;
+      // Nach 20 s abbrechen: eine Antwort, die nie kommt, hieße sonst ewig „Lade …"
+      try { r = await fetch(url, { signal: AbortSignal.timeout(20000) }); }
       // Drosselungsantworten kommen teils ohne CORS-Header und erscheinen dann als Netzwerkfehler
-      try { r = await fetch(url); }
-      catch (err) { if (attempt < 2 && !url.startsWith(OF1)) { await sleep(2000 * (attempt + 1)); continue; } throw err; }
-      if (r.status === 429 && attempt < 5) {
-        const wait = (+r.headers.get('Retry-After') || 4 * (attempt + 1)) * 1000;
-        queue.pause(wait);
-        await sleep(wait);
-        continue;
-      }
+      catch (err) { if (n < 2 && !url.startsWith(OF1)) { queue.pause(2000 * (n + 1)); return again; } throw err; }
+      if (r.status === 429 && n < 4) { queue.pause((+r.headers.get('Retry-After') + 1 || 4 * (n + 1)) * 1000); return again; }
       if (!r.ok) {
         const err = new Error('HTTP ' + r.status);
         err.status = r.status;
         try { err.detail = (await r.json()).detail; } catch {}
         throw err;
       }
-      const d = await r.json();
-      Cache.set(url, d, ttl);
-      return d;
-    }
-  }).catch(err => { const old = Cache.stale(url); if (old) return old; throw err; }).finally(() => inflight.delete(url));
+      return r.json();
+    }, n > 0);
+    if (d === again) return attempt(n + 1);
+    Cache.set(url, d, ttl);
+    return d;
+  };
+  const p = attempt(0).catch(err => { const old = Cache.stale(url); if (old) return old; throw err; }).finally(() => inflight.delete(url));
   inflight.set(url, p);
   return p;
 }
 
-const ttlFor = season => (+season < NOW_YEAR ? 30 * DAY : 10 * MIN);
+const ttlFor = season => (+season <= HISTORY_LAST || +season < NOW_YEAR ? 30 * DAY : 10 * MIN);
 
 async function erg(path, ttl = ttlFor(state.season)) {
   return (await getJSON(API + path, ttl, ergQ)).MRData;
@@ -271,27 +276,33 @@ function rememberPeople(list) {
 async function loadPeople() {
   try { rememberPeople(await of1('/drivers?session_key=latest', DAY)); } catch {}
 }
-// Freigestelltes Porträt in groß (432 px); null, wenn es für die Saison keins gibt
+// Foto eines Fahrers: für die letzten beiden Saisons das freigestellte von F1, sonst ein freies aus Wikipedia
+const wikiPhoto = p => (!p ? null : p[0] === '!' ? 'https://upload.wikimedia.org/wikipedia/commons/' + p.slice(1)
+  : p[0] === '?' ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p.slice(1))}?width=500`
+  : `https://upload.wikimedia.org/wikipedia/commons/thumb/${p}/500px-${p.split('/').pop()}`);
 function photo(driver) {
-  const url = of1People[driver.code]?.headshot;
-  return url && +state.season >= NOW_YEAR - 1 ? url.replace('/1col/', '/4col/') : null;
+  const f1 = of1People[driver.code]?.headshot, cut = f1 && !/d_driver_fallback_image\.png$/.test(f1) ? f1.replace('/1col/', '/4col/') : null;
+  const old = typeof HISTORY === 'undefined' ? null : wikiPhoto(HISTORY.d[driver.driverId]?.[7]);
+  const src = +state.season >= NOW_YEAR - 1 ? cut || old : old || cut;
+  return src && { src, cut: src === cut };
 }
+const HELMET = '<svg class="p-helmet" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 38C6 20 18 8 34 8c15 0 24 11 24 26v14c0 4-2 6-6 6H30c-6 0-9-3-10-8l-2-6H8z"/><path class="visor" d="M30 25h28v13H36c-5 0-8-3-8-8 0-3 1-5 2-5z"/></svg>';
+const photoTag = p => (p ? `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}" alt="" loading="lazy" onerror="this.outerHTML=HELMET">` : HELMET);
 // Fahrerkarte im Plakatformat: Startseite und Fahrerliste
 function poster(d, { big = false, sub = '' } = {}) {
-  const team = d.Constructors.at(-1), col = teamColor(team?.constructorId), img = photo(d.Driver);
+  const team = d.Constructors.at(-1), col = teamColor(team?.constructorId), img = photoTag(photo(d.Driver));
   return `<div class="poster${big ? ' big' : ''}" style="--c:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
     <span class="p-num">${esc(d.Driver.permanentNumber || '')}</span>
-    ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
-    <div class="p-pos">${esc(d.positionText)}</div>
+    ${img}
+    ${d.position ? `<div class="p-pos">${esc(d.positionText)}</div>` : ''}
     <div class="p-text"><div class="p-team">${natFlag(d.Driver.nationality)} ${esc(team?.name || '')}</div>
       <div class="p-first">${esc(d.Driver.givenName)}</div><div class="p-last">${esc(d.Driver.familyName)}</div>
       <div class="p-pts"><b>${esc(d.points)}</b> Punkte · <b>${esc(d.wins)}</b> Siege${sub}</div></div></div>`;
 }
 function avatar(driver, color) {
-  const p = of1People[driver.code];
+  const p = photo(driver);
   const ini = (driver.code || driver.familyName.slice(0, 3)).toUpperCase();
-  const img = p?.headshot && +state.season >= NOW_YEAR - 1
-    ? `<img src="${esc(p.headshot)}" alt="" onload="this.previousElementSibling.hidden=true" onerror="this.remove()">` : '';
+  const img = p ? `<img src="${esc(p.src)}" alt="" loading="lazy" onload="this.previousElementSibling.hidden=true" onerror="this.remove()">` : '';
   // Initialen weiß oder dunkel, je nachdem, was auf dem Grund mehr Kontrast hat. Ein neutraler Grund
   // (var(--panel2)) ist im hellen Thema fast weiß – dort braucht es die Textfarbe des Themas
   const l = luminance(color);
@@ -396,7 +407,13 @@ const stale = token => render.token !== token;
 
 // ---------------------------------------------------------------- Gemeinsame Datenabfragen
 // Haltbarkeit nach der abgefragten Saison, nicht nach der gerade gewählten
-const schedule = season => erg(`/${season}.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races.length || +season < NOW_YEAR ? md.RaceTable.Races : of1Schedule(season));
+const histCircuit = (H, id) => { const c = H.c[id]; return { circuitId: id, circuitName: c[0], url: c[5] ? 'https://en.wikipedia.org/wiki/' + c[5] : '', Location: { locality: c[1], country: c[2], lat: c[3], long: c[4] } }; };
+// Rennen einer abgeschlossenen Saison samt Sieger
+const histRaces = (H, y) => (H.r[y] || []).map(([d, name, circuit, sprint, drv, team], i) => ({
+  season: String(y), round: String(i + 1), raceName: name.replace('~', ' Grand Prix'), date: `${y}-${d}`, Circuit: histCircuit(H, circuit), ...(sprint ? { Sprint: { date: `${y}-${d}` } } : {}),
+  Results: [{ position: '1', positionText: '1', points: '', status: 'Finished', Driver: histDriver(H, drv), Constructor: histTeam(H, team) }],
+}));
+const schedule = async season => +season <= HISTORY_LAST ? histRaces(await loadHistory(), season) : erg(`/${season}.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races.length || +season < NOW_YEAR ? md.RaceTable.Races : of1Schedule(season));
 // Jolpica trägt die neue Saison erst kurz vor dem Start ein, OpenF1 kennt die Termine schon im Winter
 async function of1Schedule(season) {
   try {
@@ -412,11 +429,32 @@ async function of1Schedule(season) {
     });
   } catch { return []; }
 }
-const driverStandings = season => erg(`/${season}/driverstandings.json?limit=100`, ttlFor(season))
+// history.js erst laden, wenn sie gebraucht wird; die Adresse samt Versionsmarke steht in index.html
+let historyReady = null;
+const loadHistory = () => (historyReady ||= new Promise((ok, fail) => {
+  const el = document.createElement('script');
+  el.src = $('#history-src').getAttribute('href');
+  el.onload = () => ok(HISTORY);
+  el.onerror = () => { historyReady = null; el.remove(); fail(new Error('Karrieredaten fehlen')); };
+  document.head.append(el);
+}));
+// Einträge aus history.js in der Form, die auch Jolpica liefert – so merkt der Rest der App keinen Unterschied
+const histDriver = (H, id) => { const d = H.d[id]; return d && { driverId: id, givenName: d[0], familyName: d[1], nationality: d[2], dateOfBirth: d[3], url: d[4] ? 'https://en.wikipedia.org/wiki/' + encodeURIComponent(d[4].replace(/ /g, '_')) : '', permanentNumber: d[6], code: d[8] }; };
+const histTeam = (H, id) => { const t = H.t[id]; return { constructorId: id, name: t?.[0] || id, nationality: t?.[1] || '' }; };
+const histDrivers = (H, y) => (H.y[y]?.[0] || '').split(' ').filter(Boolean).map(x => {
+  const [id, teams, pos = '', wins, pts] = x.split(':');
+  return { position: pos, positionText: pos || '–', wins: wins || '0', points: pts || '0', Driver: histDriver(H, id), Constructors: teams.split('+').filter(Boolean).map(t => histTeam(H, t)) };
+});
+// Alle, die in einer Saison angetreten sind – auch ohne WM-Platz
+const seasonField = async season => (+season <= HISTORY_LAST ? histDrivers(await loadHistory(), season) : driverStandings(season));
+const driverStandings = async season => +season <= HISTORY_LAST ? histDrivers(await loadHistory(), season).filter(d => d.position) : erg(`/${season}/driverstandings.json?limit=100`, ttlFor(season))
   .then(md => md.StandingsTable.StandingsLists[0]?.DriverStandings || []);
-const teamStandings = season => erg(`/${season}/constructorstandings.json?limit=100`, ttlFor(season))
+const teamStandings = async season => +season <= HISTORY_LAST ? ((await loadHistory()).y[season]?.[1] || '').split(' ').filter(Boolean).map(x => {
+  const [id, pos = '', wins, pts] = x.split(':');
+  return { position: pos, positionText: pos || '–', wins: wins || '0', points: pts || '0', Constructor: histTeam(HISTORY, id) };
+}) : erg(`/${season}/constructorstandings.json?limit=100`, ttlFor(season))
   .then(md => md.StandingsTable.StandingsLists[0]?.ConstructorStandings || []);
-const winners = season => erg(`/${season}/results/1.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races);
+const winners = async season => +season <= HISTORY_LAST ? histRaces(await loadHistory(), season) : erg(`/${season}/results/1.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races);
 
 function nextRace(races) {
   const now = Date.now();
@@ -488,7 +526,8 @@ views.overview = async () => {
     if (n?.round === '1') ahead = next = n;
   }
   let last = null;
-  if (done.length) try { last = (await erg(`/${s}/last/results.json`)).RaceTable.Races[0]; } catch {}
+  // Das volle Ergebnis braucht eine Abfrage; antwortet die Datenbank nicht zügig, reicht der Sieger
+  if (done.length) last = await Promise.race([erg(`/${s}/last/results.json`).then(md => md.RaceTable.Races[0]).catch(() => null), sleep(2500)]) || done.at(-1);
   const prov = (await provisionalResults(s)).at(-1);
   if (prov && (!last || +prov.round > +last.round)) last = prov;
   const run = Math.max(done.length, +last?.round || 0), over = races.length > 0 && !nextRace(races);
@@ -578,7 +617,7 @@ views.calendar = async () => {
     const href = w ? `#/results/${r.round}` : `#/circuits/${r.Circuit.circuitId}`;
     return `<a class="card click race-card ${isNext ? 'next' : w ? 'past' : ''}" href="${href}" style="text-decoration:none">
       ${trackMini(r.Circuit.circuitId)}<div class="round">${r.round}</div>
-      <div class="date">${fmtD.format(sess[0].start)} – ${fmtD.format(raceDate(r))}</div>
+      <div class="date">${fmtD.format(sess[0].start) === fmtD.format(raceDate(r)) || +s <= HISTORY_LAST ? fmtD.format(raceDate(r)) : `${fmtD.format(sess[0].start)} – ${fmtD.format(raceDate(r))}`}</div>
       <h3 style="margin-top:4px">${countryFlag(r.Circuit.Location.country)} ${esc(r.raceName)}</h3>
       <div class="small muted">${sprint}${esc(r.Circuit.circuitName)}</div>${status}</a>`;
   }).join('');
@@ -829,22 +868,22 @@ const resultTabs = {
 // ---------------------------------------------------------------- Fahrer & Teams
 views.drivers = async () => {
   const s = state.season;
-  const ds = await driverStandings(s);
+  const ds = await seasonField(s);
   if (!ds.length) return `<h1>Fahrer ${esc(s)}</h1><p class="muted">Noch keine Daten.</p>`;
   const cards = ds.map(d => poster(d)).join('');
-  return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Klick für Karriere-Statistiken</p><div class="posters">${cards}</div>`;
+  return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Alle ${ds.length} Fahrer der Saison · Klick für das Profil</p><div class="posters">${cards}</div>`;
 };
 
 views.teams = async () => {
   const s = state.season;
-  const [cs, ds] = await Promise.all([teamStandings(s), driverStandings(s)]);
+  const [cs, ds] = await Promise.all([teamStandings(s), seasonField(s)]);
   if (!cs.length) return `<h1>Teams ${esc(s)}</h1><p class="muted">Keine Daten.</p>`;
   const cards = cs.map(c => {
     const id = c.Constructor.constructorId, col = teamColor(id);
     const drivers = ds.filter(d => d.Constructors.some(x => x.constructorId === id));
     return `<div class="team-card" style="--c:${col}" onclick="showTeam('${esc(id)}')">
       <div class="p-pos">${esc(c.positionText)}</div>
-      <div class="t-photos">${drivers.slice(0, 2).map(d => photo(d.Driver)).filter(Boolean).map(u => `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()">`).join('')}</div>
+      <div class="t-photos">${drivers.slice(0, 2).map(d => photo(d.Driver)).filter(Boolean).map(p => `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}" alt="" loading="lazy" onerror="this.remove()">`).join('')}</div>
       <div class="p-text"><div class="p-team">${natFlag(c.Constructor.nationality)} ${esc(c.Constructor.nationality)}</div><div class="p-last">${esc(c.Constructor.name)}</div>
         <div class="p-pts"><b>${esc(c.points)}</b> Punkte · <b>${esc(c.wins)}</b> Siege</div>
         <div class="small muted">${drivers.map(d => `${esc(d.Driver.familyName)} ${esc(d.points)}`).join(' · ')}</div></div></div>`;
@@ -854,47 +893,54 @@ views.teams = async () => {
 
 const total = md => +md.total;
 
-// champions.js endet mit 2025 – abgeschlossene spätere Saisons werden einmalig nachgeladen
+// Weltmeister: bis HISTORY_LAST aus history.js, spätere abgeschlossene Saisons einmalig nachgeladen
+const CHAMPIONS = { d: {}, c: {} };
 let champsReady = null;
 function ensureChampions() {
   return (champsReady ||= (async () => {
-    const last = Math.max(...Object.keys(CHAMPIONS.d).map(Number));
-    for (let y = last + 1; y <= NOW_YEAR; y++) {
-      try {
-        const races = (await erg(`/${y}.json?limit=100`, DAY)).RaceTable.Races;
-        if (!races.length || +raceDate(races.at(-1)) + DAY > Date.now()) break;
-        const [dm, cm] = await Promise.all([erg(`/${y}/driverstandings/1.json`, 365 * DAY), erg(`/${y}/constructorstandings/1.json`, 365 * DAY)]);
-        const d = dm.StandingsTable.StandingsLists[0]?.DriverStandings[0];
-        const c = cm.StandingsTable.StandingsLists[0]?.ConstructorStandings[0];
-        if (!d) break;
-        CHAMPIONS.d[y] = [d.Driver.driverId, `${d.Driver.givenName} ${d.Driver.familyName}`, d.Driver.nationality, d.Constructors.at(-1)?.name || '', d.points, d.wins];
-        if (c) CHAMPIONS.c[y] = [c.Constructor.constructorId, c.Constructor.name, c.points, c.wins];
-      } catch { break; }
+    await loadHistory();
+    const add = (y, d, c) => {
+      if (d) CHAMPIONS.d[y] = [d.Driver.driverId, `${d.Driver.givenName} ${d.Driver.familyName}`, d.Driver.nationality, d.Constructors.at(-1)?.name || '', d.points, d.wins];
+      if (c) CHAMPIONS.c[y] = [c.Constructor.constructorId, c.Constructor.name, c.points, c.wins];
+    };
+    for (let y = 1950; y <= HISTORY_LAST; y++) add(y, (await driverStandings(y))[0], (await teamStandings(y))[0]);
+    for (let y = HISTORY_LAST + 1; y <= NOW_YEAR; y++) {
+      const races = await schedule(y).catch(() => []);
+      if (!races.length || +raceDate(races.at(-1)) + DAY > Date.now()) break;
+      const [ds, cs] = await Promise.all([driverStandings(y), teamStandings(y)]).catch(() => [[], []]);
+      if (!ds.length) break;
+      add(y, ds[0], cs[0]);
     }
-  })());
+  })().catch(e => { champsReady = null; throw e; }));
 }
 
+// Karrierewerte aus history.js; nur für Saisons danach kommt je eine Abfrage dazu
 async function careerStats(kind, id) {
   await ensureChampions();
-  const base = `/${kind}/${id}`, ttl = DAY;
-  const q = p => erg(`${base}${p}?limit=1`, ttl).then(total).catch(() => null);
-  const [starts, wins, p2, p3, poles, seasons] = await Promise.all([
-    q('/results.json'), q('/results/1.json'), q('/results/2.json'), q('/results/3.json'),
-    q('/qualifying/1.json'), q('/seasons.json'),
-  ]);
-  const titles = titleYears(kind, id).length;
-  return { starts, wins, podiums: wins != null && p2 != null && p3 != null ? wins + p2 + p3 : null, poles, titles, seasons };
+  const H = HISTORY, known = (kind === 'drivers' ? H.d[id]?.[5] : H.t[id]?.[2]) || [0, 0, 0, 0];
+  let [starts, wins, podiums, poles] = known;
+  const seasons = histSeasons(kind, id).length;
+  let extra = 0;
+  for (let y = HISTORY_LAST + 1; y <= NOW_YEAR; y++) {
+    const races = await ergRaces(`/${y}/${kind}/${id}/results.json`, HOUR).catch(() => []);
+    if (races.length) extra++;
+    for (const x of races.flatMap(q => q.Results)) { starts++; const p = +x.position; wins += p === 1; podiums += p <= 3; poles += x.grid === '1'; }
+  }
+  return { starts, wins, podiums, poles, titles: titleYears(kind, id).length, seasons: seasons + extra };
 }
+const histSeasons = (kind, id) => Object.keys(HISTORY.y).filter(y => ` ${HISTORY.y[y][kind === 'drivers' ? 0 : 1]}`.includes(` ${id}:`));
 const titleYears = (kind, id) => Object.entries(CHAMPIONS[kind === 'drivers' ? 'd' : 'c']).filter(([, v]) => v[0] === id).map(([y]) => y);
 
-// Jolpica liefert WM-Stände nur pro Saison, daher Saison für Saison nachladen
-async function seasonHistory(kind, id, maxSeasons) {
-  const seasons = (await erg(`/${kind}/${id}/seasons.json?limit=100`, DAY)).SeasonTable.Seasons.map(s => s.season);
-  const pick = seasons.slice(-maxSeasons).reverse();
-  const path = kind === 'drivers' ? 'driverstandings' : 'constructorstandings';
-  const lists = await Promise.all(pick.map(y =>
-    erg(`/${y}/${kind}/${id}/${path}.json`, ttlFor(y)).then(md => md.StandingsTable.StandingsLists[0]).catch(() => null)));
-  return { lists: lists.filter(Boolean), more: seasons.length - pick.length };
+// Saison für Saison, neueste zuerst: [{y, row}]
+async function seasonHistory(kind, id) {
+  await loadHistory();
+  const pick = kind === 'drivers' ? x => x.Driver.driverId === id : x => x.Constructor.constructorId === id, out = [];
+  for (let y = NOW_YEAR; y > HISTORY_LAST; y--) {
+    const row = (await (kind === 'drivers' ? driverStandings(y) : teamStandings(y)).catch(() => [])).find(pick);
+    if (row) out.push({ y, row });
+  }
+  for (const y of histSeasons(kind, id).reverse()) out.push({ y, row: (kind === 'drivers' ? histDrivers(HISTORY, y) : await teamStandings(y)).find(pick) });
+  return out;
 }
 function statsGrid(st, kind) {
   const items = [['Titel', st.titles], ['Siege', st.wins], ['Podien', st.podiums], ['Poles', st.poles], [kind === 'drivers' ? 'Starts' : 'Ergebnisse', st.starts], ['Saisons', st.seasons]];
@@ -912,30 +958,20 @@ window.showDriver = async id => {
   const my = ++modalSeq;
   openModal(loading('Lade Fahrerprofil …'));
   try {
-    const [info, st] = await Promise.all([
-      erg(`/drivers/${id}.json`, DAY).then(md => md.DriverTable.Drivers[0]),
-      careerStats('drivers', id),
-    ]);
+    const H = await loadHistory();
+    const info = histDriver(H, id) || (await erg(`/drivers/${id}.json`, DAY)).DriverTable.Drivers[0];
+    const [st, list] = await Promise.all([careerStats('drivers', id), seasonHistory('drivers', id)]);
     if (my !== modalSeq) return;
-    const titles = titleYears('drivers', id);
-    openModal(`<div class="person" style="border:0;margin-bottom:6px" id="dhead">${avatar(info, 'var(--panel2)')}<div>
-        <div class="small muted">${natFlag(info.nationality)} ${esc(info.nationality)}${info.permanentNumber ? ` · #${esc(info.permanentNumber)}` : ''}</div>
-        <h1>${driverName(info)}</h1>
-        <div class="small muted">${info.dateOfBirth ? `Geboren ${fmtDY.format(new Date(info.dateOfBirth))} (${age(info.dateOfBirth)} Jahre)` : ''}</div></div></div>
+    const titles = titleYears('drivers', id), last = list[0]?.row, col = teamColor(last?.Constructors.at(-1)?.constructorId);
+    openModal(`<div class="profile" style="--c:${col}">${photoTag(photo(info))}<span class="p-num">${esc(info.permanentNumber || '')}</span>
+        <div class="p-text"><div class="p-team">${natFlag(info.nationality)} ${esc(info.nationality)}${last ? ' · ' + esc(last.Constructors.map(c => c.name).join(' / ')) : ''}</div>
+          <div class="p-first">${esc(info.givenName)}</div><div class="p-last">${esc(info.familyName)}</div>
+          <div class="p-pts">${info.dateOfBirth ? `Geboren ${fmtDY.format(new Date(info.dateOfBirth))}${list[0] && +list[0].y >= NOW_YEAR - 1 ? ` (${age(info.dateOfBirth)} Jahre)` : ''}` : ''}</div></div></div>
+      ${titles.length ? `<p class="p-titles">🏆 Weltmeister ${titles.join(', ')}</p>` : ''}
       ${statsGrid(st, 'drivers')}
-      ${titles.length ? `<p>🏆 Weltmeister ${titles.join(', ')}</p>` : ''}
-      <h3>Saison für Saison</h3><div id="hist">${loading('Lade Saisons …')}</div>
-      ${info.url ? `<p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>` : ''}`);
-    const { lists, more } = await seasonHistory('drivers', id, 25);
-    const box = $('#hist');
-    if (!box || my !== modalSeq) return;
-    const col = teamColor(lists[0]?.DriverStandings[0]?.Constructors.at(-1)?.constructorId);
-    const av = $('#dhead .avatar');
-    if (av) av.style.background = col;
-    box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Team</th><th class="num">WM</th><th class="num">Siege</th><th class="num">Punkte</th></tr></thead><tbody>${lists.map(l => {
-      const d = l.DriverStandings[0];
-      return `<tr><td>${esc(l.season)}</td><td>${d.Constructors.map(c => esc(c.name)).join(' / ')}</td><td class="num">P${esc(d.positionText)}</td><td class="num">${esc(d.wins)}</td><td class="num">${esc(d.points)}</td></tr>`;
-    }).join('')}</tbody></table></div>${more > 0 ? `<p class="small muted">… und ${more} frühere Saisons</p>` : ''}`;
+      <h3>Saison für Saison</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Team</th><th class="num">WM</th><th class="num">Siege</th><th class="num">Punkte</th></tr></thead><tbody>${list.map(({ y, row }) =>
+        `<tr><td><b>${esc(y)}</b></td><td><span class="teambar" style="background:${teamColor(row.Constructors.at(-1)?.constructorId)}"></span>${row.Constructors.map(c => esc(c.name)).join(' / ')}</td><td class="num">${row.position ? 'P' + esc(row.position) : '–'}</td><td class="num">${+row.wins || ''}</td><td class="num">${esc(row.points)}</td></tr>`).join('')}</tbody></table></div>
+      ${info.url ? `<p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel und Bildquelle →</a></p>` : ''}`);
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 };
 
@@ -943,26 +979,18 @@ window.showTeam = async id => {
   const my = ++modalSeq;
   openModal(loading('Lade Teamprofil …'));
   try {
-    const [info, st] = await Promise.all([
-      erg(`/constructors/${id}.json`, DAY).then(md => md.ConstructorTable.Constructors[0]),
-      careerStats('constructors', id),
-    ]);
+    const H = await loadHistory();
+    const info = H.t[id] ? histTeam(H, id) : (await erg(`/constructors/${id}.json`, DAY)).ConstructorTable.Constructors[0];
+    const [st, list] = await Promise.all([careerStats('constructors', id), seasonHistory('constructors', id)]);
     if (my !== modalSeq) return;
     const titles = titleYears('constructors', id);
     openModal(`<div style="border-left:5px solid ${teamColor(id)};padding-left:12px">
         <div class="small muted">${natFlag(info.nationality)} ${esc(info.nationality)}</div><h1>${esc(info.name)}</h1></div>
+      ${titles.length ? `<p class="p-titles">🏆 Konstrukteurs-Weltmeister ${titles.join(', ')}</p>` : ''}
       ${statsGrid(st, 'constructors')}
-      ${titles.length ? `<p>🏆 Konstrukteurs-Weltmeister ${titles.join(', ')}</p>` : ''}
-      <p class="small muted">Podien und Ergebnisse zählen pro Auto, nicht pro Rennen.</p>
-      <h3>Die letzten Saisons</h3><div id="hist">${loading('Lade Saisons …')}</div>
-      ${info.url ? `<p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>` : ''}`);
-    const { lists, more } = await seasonHistory('constructors', id, 15);
-    const box = $('#hist');
-    if (!box || my !== modalSeq) return;
-    box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Jahr</th><th class="num">WM</th><th class="num">Siege</th><th class="num">Punkte</th></tr></thead><tbody>${lists.map(l => {
-      const c = l.ConstructorStandings[0];
-      return `<tr><td>${esc(l.season)}</td><td class="num">P${esc(c.positionText)}</td><td class="num">${esc(c.wins)}</td><td class="num">${esc(c.points)}</td></tr>`;
-    }).join('')}</tbody></table></div>${more > 0 ? `<p class="small muted">… und ${more} frühere Saisons</p>` : ''}`;
+      <p class="small muted">Podien und Ergebnisse zählen pro Auto, nicht pro Rennen. WM-Plätze gibt es seit 1958.</p>
+      ${list.length ? `<h3>Saison für Saison</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th class="num">WM</th><th class="num">Siege</th><th class="num">Punkte</th></tr></thead><tbody>${list.map(({ y, row }) =>
+        `<tr><td><b>${esc(y)}</b></td><td class="num">P${esc(row.positionText)}</td><td class="num">${+row.wins || ''}</td><td class="num">${esc(row.points)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 };
 
@@ -985,17 +1013,18 @@ async function showCircuit(id) {
   const my = ++modalSeq;
   openModal(loading('Lade Streckenhistorie …'));
   try {
-    const info = (await erg(`/circuits/${id}.json`, 30 * DAY)).CircuitTable.Circuits[0];
-    const n = total(await erg(`/circuits/${id}/results/1.json?limit=1`, DAY));
-    const offset = Math.max(0, n - 100);
-    const wins = n ? (await erg(`/circuits/${id}/results/1.json?limit=100&offset=${offset}`, DAY)).RaceTable.Races : [];
+    const H = await loadHistory();
+    const info = H.c[id] ? histCircuit(H, id) : (await erg(`/circuits/${id}.json`, 30 * DAY)).CircuitTable.Circuits[0];
+    const wins = Object.keys(H.r).flatMap(y => (H.r[y].some(x => x[2] === id) ? histRaces(H, y).filter(x => x.Circuit.circuitId === id) : []));
+    for (let y = HISTORY_LAST + 1; y <= NOW_YEAR; y++) wins.push(...(await winners(y).catch(() => [])).filter(x => x.Circuit.circuitId === id));
+    const n = wins.length;
     const count = {};
     wins.forEach(r => { const d = r.Results[0].Driver; const k = `${d.givenName} ${d.familyName}`; count[k] = (count[k] || 0) + 1; });
     const best = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const { lat, long } = info.Location;
     const rows = [...wins].reverse().map(r => {
       const w = r.Results[0];
-      return `<tr><td>${esc(r.season)}</td><td>${natFlag(w.Driver.nationality)} ${driverName(w.Driver)}</td><td class="muted">${esc(w.Constructor.name)}</td><td class="muted small">${esc(w.Time?.time || '')}</td></tr>`;
+      return `<tr><td>${esc(r.season)}</td><td>${natFlag(w.Driver.nationality)} ${driverName(w.Driver)}</td><td class="muted">${esc(w.Constructor.name)}</td></tr>`;
     }).join('');
     if (my !== modalSeq) return;
     const bb = `${+long - 0.02},${+lat - 0.012},${+long + 0.02},${+lat + 0.012}`;
@@ -1007,8 +1036,8 @@ async function showCircuit(id) {
       ${trk ? `<div class="stats"><div class="stat"><b>${(trackGeo(trk).len / 1000).toFixed(2).replace('.', ',')} km</b><span>Länge (gemessen)</span></div>${trk.c.length ? `<div class="stat"><b>${trk.c.length / 4}</b><span>Kurven</span></div>` : ''}<div class="stat"><b>${wins[0] ? esc(wins[0].season) : '–'}</b><span>Erstes Rennen</span></div></div>` : ''}
       <div id="circuit-map" class="circuit-map">${trk ? '' : osm}</div>
       ${best.length ? `<h3 style="margin-top:14px">Rekordsieger</h3><p>${best.map(([k, v]) => `${esc(k)} <b>${v}×</b>`).join(' · ')}</p>` : ''}
-      ${rows ? `<h3>Alle Sieger</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Sieger</th><th>Team</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
-      <p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>`);
+      ${rows ? `<h3>Alle Sieger</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Sieger</th><th>Team</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${info.url ? `<p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>` : ''}`);
     if (trk) createMap($('#circuit-map'), trk, { cars: false });
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 }
@@ -1193,6 +1222,15 @@ $('#refresh').onclick = () => {
   Cache.clear(k => k.includes(`/${NOW_YEAR}`) || k.includes('/current') || k.includes('latest') || k.startsWith(OF1 + '/sessions'));
   render();
 };
+// Bremst eine Datenquelle, sagt die Ladeanzeige warum und wie lange – statt sich stumm zu drehen
+setInterval(() => {
+  const left = Math.ceil((Math.max(ergQ.until, of1Q.until) - Date.now()) / 1000);
+  $$('.loading').forEach(el => {
+    el._text ??= el.textContent;
+    const t = left > 2 ? `Die Datenquelle bremst gerade, weiter in ${left} s …` : el._text;
+    if (el.textContent !== t) el.textContent = t;
+  });
+}, 1000);
 // Erst starten, wenn alle Skripte geladen sind – live.js und features.js melden eigene Views an
 document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('hashchange', render);

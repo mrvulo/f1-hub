@@ -115,6 +115,7 @@ views.duel = async () => {
 // ---------------------------------------------------------------- Fahrervergleich
 // Fahrer einer Saison, sortiert nach WM-Stand, mit Team (für Farbe)
 async function seasonDrivers(y) {
+  if (+y <= HISTORY_LAST) return histDrivers(await loadHistory(), y).map(x => ({ id: x.Driver.driverId, d: x.Driver, team: x.Constructors.at(-1) }));
   const ttl = ttlFor(y);
   const [md, ds] = await Promise.all([
     erg(`/${y}/drivers.json?limit=100`, ttl),
@@ -138,7 +139,7 @@ views.compare = async (idA, idB) => {
   if (!idA || !idB) return `<h1>Fahrervergleich</h1><p class="muted">Für ${esc(s)} sind noch keine Fahrer eingetragen. Wähle oben eine andere Saison.</p>`;
   // Saison je Seite: gewählte Saison, falls der Fahrer dort gefahren ist, sonst seine letzte
   const sideSeason = async id => cur.some(x => x.id === id) ? s
-    : (await erg(`/drivers/${id}/seasons.json?limit=100`, DAY).catch(() => null))?.SeasonTable.Seasons.at(-1)?.season || s;
+    : (await loadHistory(), histSeasons('drivers', id).at(-1)) || s;
   const ys = await Promise.all([sideSeason(idA), sideSeason(idB)]);
   const lists = await Promise.all(ys.map(y => (y === s ? cur : seasonDrivers(y).catch(() => []))));
   const years = [];
@@ -176,7 +177,7 @@ views.compare.after = async view => {
   const same = cols[0] === cols[1];
   try {
     const [infos, stats] = await Promise.all([
-      Promise.all(ids.map(id => erg(`/drivers/${id}.json`, DAY).then(md => md.DriverTable.Drivers[0]))),
+      Promise.all(ids.map(async id => histDriver(await loadHistory(), id) || (await erg(`/drivers/${id}.json`, DAY)).DriverTable.Drivers[0])),
       Promise.all(ids.map(id => careerStats('drivers', id))),
     ]);
     if (stale(token)) return;
@@ -206,7 +207,7 @@ views.compare.after = async view => {
     const both = ysel.every(y => y.value === state.season);
     body.innerHTML = `<div class="grid g2">${head(0)}${head(1)}</div>
       <div class="card section"><h2>Karriere</h2><div class="mirror">${mirror}</div>
-        <p class="small muted" style="margin:10px 0 0">Quoten bezogen auf Starts. Laufende Saison ist bei den Titeln nicht enthalten. Poles erst ab 1994 vollständig (vorher fehlen Qualifying-Daten).</p></div>
+        <p class="small muted" style="margin:10px 0 0">Quoten bezogen auf Starts. Poles sind Starts von Platz 1.</p></div>
       ${both ? `<div class="card section"><h2>Punkteverlauf ${esc(state.season)}</h2><div id="cmp-chart">${loading('Berechne Punkteverlauf …')}</div></div>` : ''}`;
     if (!both) return;
     const p = await pointsProgression(state.season);

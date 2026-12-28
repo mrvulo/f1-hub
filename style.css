@@ -222,6 +222,17 @@ h3 { font-size: 16px; margin: 0 0 8px; }
   background: linear-gradient(180deg, transparent 45%, #000000c9), repeating-linear-gradient(115deg, #ffffff0d 0 2px, transparent 2px 18px), linear-gradient(125deg, color-mix(in srgb, var(--c) 34%, #0b0b0e), color-mix(in srgb, var(--c) 82%, #0b0b0e)); }
 .poster.big { height: 380px; }
 .poster > img { position: absolute; right: -6%; bottom: 0; height: 96%; transition: transform .25s; }
+/* Fotos aus Wikipedia sind nicht freigestellt: rechts eingeblendet und entfärbt, damit sie zur Teamfarbe passen */
+.poster > img.wiki, .profile > img.wiki { right: 0; top: 0; width: 72%; height: 100%; object-fit: cover; object-position: 50% 15%; filter: grayscale(1) contrast(1.05); mix-blend-mode: luminosity;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 48%); mask-image: linear-gradient(90deg, transparent, #000 48%); }
+.p-helmet { position: absolute; right: -8px; bottom: 26px; height: 62%; fill: #ffffff26; } .p-helmet .visor { fill: #0000004d; }
+.t-photos img.wiki { width: 190px; margin-left: 0; object-fit: cover; object-position: 50% 15%; filter: grayscale(1); mix-blend-mode: luminosity; }
+.profile { position: relative; overflow: hidden; height: 270px; margin: -22px -22px 16px; color: #fff; isolation: isolate;
+  background: repeating-linear-gradient(115deg, #ffffff0d 0 2px, transparent 2px 18px), linear-gradient(125deg, color-mix(in srgb, var(--c) 34%, #0b0b0e), color-mix(in srgb, var(--c) 82%, #0b0b0e)); }
+.profile > img.wiki { width: 54%; object-position: 50% 20%; }
+.profile > img { position: absolute; right: 0; bottom: 0; height: 97%; } .profile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, #000000c0); }
+.profile .p-num { font-size: 190px; top: 40px; } .profile .p-last { font-size: 56px; } .profile .p-first { font-size: 26px; } .profile .p-text { left: 22px; bottom: 16px; }
+.p-titles { font-weight: 700; } .modal-close { z-index: 3; }
 .poster:hover > img { transform: scale(1.045); transform-origin: bottom; }
 .poster::after, .team-card::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 48%, #000000d0); }
 .poster:hover, .team-card:hover { outline: 2px solid var(--c); outline-offset: 2px; }

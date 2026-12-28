@@ -140,8 +140,16 @@ check('I-12', perMin > 0 && perMin < 30, `OpenF1 höchstens ${perMin} Abfragen j
 
 // ---------------------------------------------------------------- I-13 Datensparsam
 const kb = tracked.filter(f => existsSync(join(ROOT, f))).reduce((n, f) => n + readFileSync(join(ROOT, f)).length, 0) / 1024;
-check('I-13', kb < 600, `Projekt ${Math.round(kb)} KB (Grenze 600)`, `Projekt ${Math.round(kb)} KB – über 600 KB, aufräumen`);
+check('I-13', kb < 800, `Projekt ${Math.round(kb)} KB (Grenze 800)`, `Projekt ${Math.round(kb)} KB – über 800 KB, aufräumen`);
 check('I-13', /ttl === MEM \|\| s\.length > 100e3/.test(inkSrc) && /Cache\.tidy\(\)/.test(inkSrc), 'große Antworten bleiben im Arbeitsspeicher, Abgelaufenes wird beim Start gelöscht', 'Browserspeicher wird nicht begrenzt');
+
+// ---------------------------------------------------------------- I-17 Historie
+{
+  const H = new Function(read('history.js') + ';return HISTORY;')(), years = Object.keys(H.y).map(Number), last = +/HISTORY_LAST = (\d+)/.exec(inkSrc)?.[1];
+  check('I-17', Math.max(...years) === last && years.length === last - 1949, `history.js deckt 1950–${last} lückenlos ab`, `history.js endet ${Math.max(...years)}, app.js erwartet ${last} – tools/build-history.mjs laufen lassen`);
+  const want = { michael_schumacher: 91, senna: 41, fangio: 24 }, off = Object.keys(want).filter(d => H.d[d]?.[5][1] !== want[d]);
+  check('I-17', !off.length, 'Karrierewerte stimmen an Stichproben', `Siege falsch bei ${off.join(', ')}`);
+}
 
 // ---------------------------------------------------------------- I-14 Mini-Sektor-Durchfahrten, am Verhalten geprüft
 {

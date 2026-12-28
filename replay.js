@@ -44,11 +44,6 @@ views.replay.after = async () => {
   // solange die Seite offen ist (zweites Öffnen desselben Rennens ohne neue Abfragen)
   const load = (ep, q = '') => of1(`/${ep}?session_key=${key}${q}`, q ? 0 : MEM).catch(e => { if (e.status === 404) return []; throw e; });
   const soft = p => p.catch(() => []);
-  const hint = setInterval(() => {
-    const s = Math.ceil((of1Q.until - Date.now()) / 1000), el = $('#rp > .loading');
-    if (el && s > 3) el.textContent = `OpenF1 erlaubt 30 Abfragen je Minute – weiter in ${s} s …`;
-  }, 1000);
-  state.timers.push(hint);
   try {
     const [drivers, laps, position, control] = await Promise.all([load('drivers'), load('laps'), load('position'), soft(load('race_control'))]);
     if (stale(token)) return;

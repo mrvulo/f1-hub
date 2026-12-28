@@ -7,6 +7,8 @@ Alle kostenlos (I-01). Was hier steht, hat Zeit gekostet – vor einer Änderung
 Kalender, Ergebnisse, WM-Stände, Fahrer, Teams, Strecken. Der Browser fragt direkt an.
 
 - WM-Stände nur mit Saison: `/drivers/X/driverstandings` ohne Jahr antwortet `400`.
+- **500 Abfragen je Stunde für den ganzen Anschluss**, 4 je Sekunde; danach `429` mit `Retry-After`. Die Betreiber wollen die Grenze weiter senken.
+- **Gesamtexport** (`/data/dumps/download/`, CSV, 15 MB): alles seit 1950 in einem Abruf, frei für private Nutzung, 14 Tage verzögert. Braucht eine eigene Kennung (User-Agent), sonst leere Antwort. Daraus baut `tools/build-history.mjs` die `history.js`.
 - Höchstens 100 Zeilen je Antwort, Seiten über `offset`.
 - Rund 500 Anfragen pro Stunde. Gedrosselte Antworten kommen **ohne CORS-Header** und erscheinen im Browser als Netzwerkfehler, nicht als `429`. Der Client stellt Anfragen deshalb in eine Warteschlange (`ergQ`, 320 ms Abstand).
 - Antwortet vereinzelt mit `403` (N100 im Dezember 2026) und immer, wenn die Seite als Datei geöffnet ist (R-15). Die App zeigt dann den letzten bekannten Stand (`Cache.stale`).
@@ -69,6 +71,11 @@ Ohne Messung sind die Grenzen je Sektor gleichmäßig verteilt (`g: 1`), dort is
 - Benachrichtigungsstrom: der Eintrag verschwindet kurz nach der Meldung wieder. Der Server schreibt ihn mit.
 - `Duration` ist die **Durchfahrtszeit der Boxengasse** (in Singapur rund 24 s), nicht die Standzeit (rund 2,5 s).
 - Der erste Snapshot enthält nur den jeweils letzten Stopp. Nach einem Server-Neustart mitten in einer Session fehlen die Stopps davor.
+
+## Wikipedia, Wikidata, Wikimedia Commons
+
+Freie Fotos der Fahrer (`pageimages` mit `pilicense=free`, sonst Wikidata P18, sonst andere Sprachen). Nur beim Bauen abgefragt,
+eine Abfrage je Sekunde. Ab 1996 vollständig, in den 1950ern fehlt etwa ein Drittel – dort gibt es kein freies Foto.
 
 ## RSS-Feeds
 

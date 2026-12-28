@@ -21,3 +21,5 @@ Zweiter Eintrag mit demselben Symptom → Wächter einbauen (Prüfskript oder ei
 | R-13 | 2026-12-28 | Saisonwahl | Einmal gewählte Saison blieb für immer eingestellt, auch im neuen Jahr | Wahl lag im localStorage | code: sessionStorage, `HOME_SEASON` |
 | R-15 | 2026-12-28 | Desktop-Verknüpfung | „Failed to fetch" auf der Startseite, wenn `index.html` direkt als Datei geöffnet wird | Jolpica antwortet Browsern mit Herkunft „null" mit `403`; über http aus demselben Browser `200` (gemessen) | Verknüpfung öffnet `http://192.168.178.72:8790/`; Hinweis in `errorBox()` |
 | R-16 | 2026-12-28 | Auslieferung | Neues HTML mit altem Stylesheet, Seite zerfallen (vor Auslieferung gefunden) | Zwischenspeicher des Browsers | I-16 (check) |
+| R-17 | 2026-12-28 | Fahrerprofil | „Lade Saisons …" hörte nicht auf | 19 Abfragen je Profil rissen die Stundengrenze; jede gebremste Abfrage wiederholte für sich, alle zugleich, ohne Zeitlimit | I-17 (check) · `makeQueue`: Sperre hält die ganze Schlange an · 20 s Zeitlimit |
+| R-18 | 2026-12-28 | Fahrerprofil | Poles falsch (Norris 36 statt 20) | Qualifying-Zählung der Datenbank; jetzt Startplatz 1 im Rennen | `history.js` |

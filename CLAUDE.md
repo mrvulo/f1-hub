@@ -33,7 +33,7 @@ Größere Umbauten zuerst in `~/f1hub/public/_neu/` testen, dann erst die echte 
 | `map.js`, `tracks.js` | Streckenkarte für Live, Wiederholung und Kalender; `tracks.js` ist erzeugt (`tools/build-tracks.mjs`) |
 | `replay.js` | Rennwiederholung mit echten Positionen und Boxenfunk (OpenF1) |
 | `live.js` | Live-Timing, Live-Karte, Stints, WM live, News – braucht den Server |
-| `champions.js` | Weltmeister bis 2025, spätere zur Laufzeit |
+| `history.js` | erzeugt (`tools/build-history.mjs`): alle Fahrer, Teams, Kalender und Sieger 1950–2026, Karrierewerte, Fotopfade |
 | `server/` | Heimserver: Live-Timing-Proxy, News-Aggregator, Discord – Betrieb in [server/README.md](server/README.md) |
 | `tools/check.mjs` | Prüfskript |
 | `tools/kontrast.js` | Kontrastprüfung aller Seiten, im Browser |
