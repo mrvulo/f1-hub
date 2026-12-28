@@ -286,7 +286,7 @@ function photo(driver) {
   const src = +state.season >= NOW_YEAR - 1 ? cut || old : old || cut;
   return src && { src, cut: src === cut };
 }
-const HELMET = '<svg class="p-helmet" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 38C6 20 18 8 34 8c15 0 24 11 24 26v14c0 4-2 6-6 6H30c-6 0-9-3-10-8l-2-6H8z"/><path class="visor" d="M30 25h28v13H36c-5 0-8-3-8-8 0-3 1-5 2-5z"/></svg>';
+const HELMET = '<svg class="p-helmet" viewBox="0 0 64 64" aria-hidden="true"><path class="shell" d="M7 37C6 19 18 7 34 7c14 0 23 10 24 23l1 15c0 6-3 9-9 9H33c-4 0-6-2-8-5l-3-5H12c-3 0-5-3-5-7z"/><path class="visor" d="M59 26H36c-5 0-8 3-8 7 0 5 4 8 9 8h22z"/><path class="line" d="M12 22c8-7 20-10 34-8"/></svg>';
 const photoTag = p => (p ? `<img class="${p.cut ? '' : 'wiki'}" src="${esc(p.src)}" alt="" loading="lazy" onerror="this.outerHTML=HELMET">` : HELMET);
 // Fahrerkarte im Plakatformat: Startseite und Fahrerliste
 function poster(d, { big = false, sub = '' } = {}) {
