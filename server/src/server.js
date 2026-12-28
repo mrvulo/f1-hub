@@ -2,7 +2,7 @@
 import http from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
-import { startLiveTiming, liveSnapshot } from './livetiming.js';
+import { startLiveTiming, liveSnapshot, stream } from './livetiming.js';
 import { startNews, newsSnapshot } from './news.js';
 import { startReminders, remindersStatus, postWebhook } from './reminders.js';
 
@@ -49,6 +49,10 @@ const server = http.createServer(async (req, res) => {
       // Nichts Neues seit der letzten Abfrage: leere Antwort spart Bandbreite
       if (url.searchParams.get('v') === String(snap.version)) { res.writeHead(204, CORS); return res.end(); }
       return json(res, 200, snap);
+    }
+    if (p === '/api/live/stream') {
+      res.writeHead(200, { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      return stream(res);
     }
     if (p === '/api/live/status') {
       const s = liveSnapshot();

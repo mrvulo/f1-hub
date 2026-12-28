@@ -5,6 +5,8 @@ const API = 'https://api.jolpi.ca/ergast/f1';
 const OF1 = 'https://api.openf1.org/v1';
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const NOW_YEAR = new Date().getFullYear();
+// Bis Ende Februar gibt es im neuen Jahr nichts zu sehen – dann ist die Vorsaison die Startansicht
+const HOME_SEASON = String(new Date().getMonth() < 2 ? NOW_YEAR - 1 : NOW_YEAR);
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -12,18 +14,34 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- Cache
+// Kleine Antworten im Browserspeicher, große (Rundendaten, Telemetrie) nur im Arbeitsspeicher –
+// dort verschwinden sie mit dem Schließen der Seite
+const bigCache = new Map(), MEM = -1;
 const Cache = {
   get(k) {
+    const m = bigCache.get(k);
+    if (m) return m;
     try {
       const v = JSON.parse(localStorage.getItem('f1c:' + k));
       if (v && Date.now() < v.e) return v.d;
     } catch {}
     return null;
   },
+  // ttl 0 = gar nicht merken, MEM = nur im Arbeitsspeicher
   set(k, d, ttl) {
-    const s = JSON.stringify({ e: Date.now() + ttl, d });
+    if (!ttl) return;
+    const s = ttl === MEM ? '' : JSON.stringify({ e: Date.now() + ttl, d });
+    if (ttl === MEM || s.length > 100e3) {
+      bigCache.set(k, d);
+      if (bigCache.size > 25) bigCache.delete(bigCache.keys().next().value);
+      return;
+    }
     try { localStorage.setItem('f1c:' + k, s); }
     catch { this.clear(() => true); try { localStorage.setItem('f1c:' + k, s); } catch {} }
+  },
+  // Beim Start: Abgelaufenes und Altlasten über 100 KB löschen, damit sich nichts ansammelt
+  tidy() {
+    this.clear(k => { try { const v = localStorage.getItem('f1c:' + k); return v.length > 100e3 || JSON.parse(v).e < Date.now(); } catch { return true; } });
   },
   clear(pred) {
     try {
@@ -33,21 +51,37 @@ const Cache = {
         if (k.startsWith('f1c:') && pred(k.slice(4))) keys.push(k);
       }
       keys.forEach(k => localStorage.removeItem(k));
+      for (const k of bigCache.keys()) if (pred(k)) bigCache.delete(k);
     } catch {}
   },
 };
 
-// Serielle Warteschlange mit Mindestabstand, damit die Rate-Limits der freien APIs halten
-function makeQueue(gapMs) {
-  let chain = Promise.resolve();
-  return fn => {
-    const p = chain.then(fn);
-    chain = p.catch(() => {}).then(() => sleep(gapMs));
-    return p;
+// Abfragen starten mit Mindestabstand, laufen aber nebeneinander – so bleiben die Rate-Limits der
+// freien APIs gewahrt, ohne dass jede Antwort auf die vorige wartet
+// perMinute: gleitendes Fenster; die Zeiten stehen im sessionStorage, damit Neuladen es nicht umgeht
+function makeQueue(gapMs, perMinute = Infinity, key = '') {
+  let free = 0, log = [];
+  // Künftige Plätze gehörten zu Abfragen der alten Seite, die nie losliefen
+  try { log = (JSON.parse(sessionStorage.getItem(key)) || []).filter(t => t <= Date.now()); } catch {}
+  const q = async fn => {
+    const now = Date.now();
+    log = log.filter(t => t > now - 60e3);
+    let at = Math.max(now, free);
+    if (log.length >= perMinute) at = Math.max(at, log[log.length - perMinute] + 60.5e3);
+    free = at + gapMs;
+    log.push(at);
+    if (key) try { sessionStorage.setItem(key, JSON.stringify(log)); } catch {}
+    q.until = at;
+    if (at > now) await sleep(at - now);
+    return fn();
   };
+  // Die Gegenseite bremst trotzdem (z. B. zweiter Tab): alle folgenden Abfragen warten mit
+  q.pause = ms => { free = Math.max(free, Date.now() + ms); q.until = free; };
+  q.until = 0;
+  return q;
 }
-const ergQ = makeQueue(320);
-const of1Q = makeQueue(400);
+const ergQ = makeQueue(280);
+const of1Q = makeQueue(350, 28, 'f1:of1log'); // OpenF1: höchstens 3 je Sekunde und 30 je Minute
 const inflight = new Map();
 
 async function getJSON(url, ttl, queue) {
@@ -60,7 +94,12 @@ async function getJSON(url, ttl, queue) {
       // Drosselungsantworten kommen teils ohne CORS-Header und erscheinen dann als Netzwerkfehler
       try { r = await fetch(url); }
       catch (err) { if (attempt < 2 && !url.startsWith(OF1)) { await sleep(2000 * (attempt + 1)); continue; } throw err; }
-      if (r.status === 429 && attempt < 4) { await sleep(1500 * (attempt + 1)); continue; }
+      if (r.status === 429 && attempt < 5) {
+        const wait = (+r.headers.get('Retry-After') || 4 * (attempt + 1)) * 1000;
+        queue.pause(wait);
+        await sleep(wait);
+        continue;
+      }
       if (!r.ok) {
         const err = new Error('HTTP ' + r.status);
         err.status = r.status;
@@ -234,13 +273,13 @@ function avatar(driver, color) {
   const p = of1People[driver.code];
   const ini = (driver.code || driver.familyName.slice(0, 3)).toUpperCase();
   const img = p?.headshot && +state.season >= NOW_YEAR - 1
-    ? `<img src="${esc(p.headshot)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+    ? `<img src="${esc(p.headshot)}" alt="" onload="this.previousElementSibling.hidden=true" onerror="this.remove()">` : '';
   // Initialen weiß oder dunkel, je nachdem, was auf dem Grund mehr Kontrast hat. Ein neutraler Grund
   // (var(--panel2)) ist im hellen Thema fast weiß – dort braucht es die Textfarbe des Themas
   const l = luminance(color);
   const fg = String(color).startsWith('var(') ? 'var(--text)'
     : l != null && (l + 0.05) / 0.058 > 1.05 / (l + 0.05) ? '#0e1626' : '#fff';
-  return `<div class="avatar" style="background:${color};color:${fg}">${img || ini}</div>`;
+  return `<div class="avatar" style="background:${color};color:${fg}"><span>${esc(ini)}</span>${img}</div>`;
 }
 
 // ---------------------------------------------------------------- Gerüst: Thema und Seitenleiste
@@ -288,17 +327,22 @@ syncToggle();
 
 // ---------------------------------------------------------------- Zustand & Routing
 const state = {
-  season: recall('f1:season') || String(NOW_YEAR),
+  // Die Wahl gilt nur für diesen Besuch, sonst bliebe die App im neuen Jahr auf der alten Saison stehen
+  season: (() => { try { return sessionStorage.getItem('f1:season'); } catch { return null; } })() || HOME_SEASON,
   route: 'overview',
   params: [],
   timers: [],
+  cleanup: [],
 };
 
-function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; }
+function clearTimers() {
+  state.timers.forEach(clearInterval); state.timers = [];
+  state.cleanup.forEach(f => f()); state.cleanup = [];
+}
 function loading(text = 'Lade Daten …') { return `<div class="loading">${esc(text)}</div>`; }
 function errorBox(err) {
   const live = err?.status === 401;
-  const msg = live
+  const msg = err?.status === 429 ? 'Die freie Datenquelle ist gerade ausgelastet. Bitte in einer Minute noch einmal versuchen.' : live
     ? 'OpenF1 ist gerade nicht frei abrufbar. Meist läuft eine Session live, dann gibt es die Daten nur für zahlende Nutzer. Nach Session-Ende ist alles wieder kostenlos verfügbar.'
     : `Daten konnten nicht geladen werden (${esc(err?.message || err)}). Internetverbindung prüfen oder später erneut versuchen.`;
   return `<div class="${live ? 'note' : 'error'}">${msg}</div>`;
@@ -307,7 +351,8 @@ function errorBox(err) {
 const views = {};
 async function render() {
   const [route, ...params] = (location.hash.replace(/^#\/?/, '') || 'overview').split('/');
-  state.route = views[route] ? route : 'overview';
+  state.route = Object.hasOwn(views, route) ? route : 'overview';
+  document.body.classList.toggle('wide', state.route === 'replay' || state.route === 'live');
   state.params = params;
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === state.route));
   // Seitentitel in der Kopfleiste; die Schublade am Handy schließt nach der Wahl
@@ -331,12 +376,28 @@ async function render() {
 const stale = token => render.token !== token;
 
 // ---------------------------------------------------------------- Gemeinsame Datenabfragen
-const schedule = season => erg(`/${season}.json?limit=100`).then(md => md.RaceTable.Races);
-const driverStandings = season => erg(`/${season}/driverstandings.json?limit=100`)
+// Haltbarkeit nach der abgefragten Saison, nicht nach der gerade gewählten
+const schedule = season => erg(`/${season}.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races.length || +season < NOW_YEAR ? md.RaceTable.Races : of1Schedule(season));
+// Jolpica trägt die neue Saison erst kurz vor dem Start ein, OpenF1 kennt die Termine schon im Winter
+async function of1Schedule(season) {
+  try {
+    const [meetings, sessions] = await Promise.all([of1(`/meetings?year=${season}`, DAY), of1(`/sessions?year=${season}`, DAY)]);
+    const KEYS = { 'Practice 1': 'FirstPractice', 'Practice 2': 'SecondPractice', 'Practice 3': 'ThirdPractice', 'Sprint Qualifying': 'SprintQualifying', Sprint: 'Sprint', Qualifying: 'Qualifying' };
+    return meetings.filter(m => !m.is_cancelled && !/testing/i.test(m.meeting_name)).sort((a, b) => a.date_start.localeCompare(b.date_start)).map((m, i) => {
+      const at = d => { const s = new Date(d).toISOString(); return { date: s.slice(0, 10), time: s.slice(11, 19) + 'Z' }; };
+      const own = sessions.filter(x => x.meeting_key === m.meeting_key), race = own.find(x => x.session_name === 'Race');
+      const out = { season: String(season), round: String(i + 1), raceName: m.meeting_name, ...at(race?.date_start || m.date_end),
+        Circuit: { circuitId: TRACKS[m.circuit_key]?.id || '', circuitName: m.circuit_short_name, Location: { locality: m.location, country: m.country_name } } };
+      for (const x of own) if (KEYS[x.session_name]) out[KEYS[x.session_name]] = at(x.date_start);
+      return out;
+    });
+  } catch { return []; }
+}
+const driverStandings = season => erg(`/${season}/driverstandings.json?limit=100`, ttlFor(season))
   .then(md => md.StandingsTable.StandingsLists[0]?.DriverStandings || []);
-const teamStandings = season => erg(`/${season}/constructorstandings.json?limit=100`)
+const teamStandings = season => erg(`/${season}/constructorstandings.json?limit=100`, ttlFor(season))
   .then(md => md.StandingsTable.StandingsLists[0]?.ConstructorStandings || []);
-const winners = season => erg(`/${season}/results/1.json?limit=100`).then(md => md.RaceTable.Races);
+const winners = season => erg(`/${season}/results/1.json?limit=100`, ttlFor(season)).then(md => md.RaceTable.Races);
 
 function nextRace(races) {
   const now = Date.now();
@@ -400,71 +461,59 @@ const provNote = '<p class="note small">Vorläufiges Ergebnis aus dem offizielle
 // ---------------------------------------------------------------- Übersicht
 views.overview = async () => {
   const s = state.season;
-  const [races, ds, cs] = await Promise.all([schedule(s), driverStandings(s), teamStandings(s)]);
-  const next = nextRace(races);
+  const [races, ds, cs, done] = await Promise.all([schedule(s), driverStandings(s), teamStandings(s), winners(s).catch(() => [])]);
+  let next = nextRace(races), ahead = null;
+  // Winterpause: Countdown zum Auftakt der nächsten Saison
+  if (!next && races.length && +s >= NOW_YEAR - 1) {
+    const n = nextRace(await schedule(+s + 1).catch(() => []));
+    if (n?.round === '1') ahead = next = n;
+  }
   let last = null;
-  try { last = (await erg(`/${s}/last/results.json`)).RaceTable.Races[0]; } catch {}
+  if (done.length) try { last = (await erg(`/${s}/last/results.json`)).RaceTable.Races[0]; } catch {}
   const prov = (await provisionalResults(s)).at(-1);
   if (prov && (!last || +prov.round > +last.round)) last = prov;
+  const run = Math.max(done.length, +last?.round || 0), over = races.length > 0 && !nextRace(races);
+  const lead = ds[0], team = cs[0], leadCol = lead ? teamColor(lead.Constructors.at(-1)?.constructorId) : 'var(--red)';
 
-  let hero;
-  if (next) {
-    const sess = sessionsOf(next);
-    const loc = next.Circuit.Location;
-    hero = `<section class="hero">
-      <div>
-        <div class="kicker">Runde ${next.round} von ${races.length} · ${+raceDate(next) <= Date.now() ? 'Läuft gerade' : 'Nächstes Rennen'}</div>
-        <h1>${countryFlag(loc.country)} ${esc(next.raceName)}</h1>
-        <div class="muted">${esc(next.Circuit.circuitName)} · ${esc(loc.locality)}, ${esc(loc.country)}</div>
+  const hero = next ? `<section class="hero">
+      <div class="hero-main">
+        <div class="kicker">${ahead ? `Saisonauftakt ${esc(next.season)}` : `Runde ${next.round} von ${races.length} · ${+raceDate(next) <= Date.now() ? 'Läuft gerade' : 'Nächstes Rennen'}`}</div>
+        <h1>${countryFlag(next.Circuit.Location.country)} ${esc(next.raceName)}</h1>
+        <div class="muted">${esc(next.Circuit.circuitName)} · ${esc(next.Circuit.Location.locality)}</div>
         <div id="cd-label" class="small muted" style="margin-top:14px"></div>
         <div class="countdown" id="countdown"></div>
-        <a class="btn" href="#/circuits/${esc(next.Circuit.circuitId)}" style="margin-top:10px;text-decoration:none">Strecke &amp; Siegerliste</a>
       </div>
-      <div>
-        <h3>Zeitplan <span class="muted small">(deine Ortszeit)</span></h3>
-        <ul class="sessions" id="sessions">${sess.map(x => `<li data-start="${+x.start}" data-end="${+x.end}"><span>${x.name}</span><span>${fmtDT.format(x.start)}</span></li>`).join('')}</ul>
-      </div>
-    </section>`;
-  } else if (ds[0]) {
-    const c = ds[0], t = cs[0];
-    hero = `<section class="hero"><div>
-      <div class="kicker">Saison ${esc(s)} abgeschlossen</div>
-      <h1>🏆 ${natFlag(c.Driver.nationality)} ${driverName(c.Driver)}</h1>
-      <div class="muted">Weltmeister mit ${esc(c.points)} Punkten und ${esc(c.wins)} Siegen</div>
-      ${t ? `<p>Konstrukteurs-Weltmeister: <b>${esc(t.Constructor.name)}</b> (${esc(t.points)} Punkte)</p>` : ''}
-    </div></section>`;
-  } else {
-    hero = `<section class="hero"><div><h1>Saison ${esc(s)}</h1><p class="muted">Noch keine Rennen gefahren.</p></div></section>`;
-  }
+      <a class="hero-track" href="#/circuits/${esc(next.Circuit.circuitId)}" title="Strecke und Siegerliste">${trackMini(next.Circuit.circuitId, 'track-hero')}</a>
+      <div><h3>Zeitplan <span class="muted small">(deine Ortszeit)</span></h3>
+        <ul class="sessions" id="sessions">${sessionsOf(next).map(x => `<li data-start="${+x.start}" data-end="${+x.end}"><span>${x.name}</span><span>${fmtDT.format(x.start)}</span></li>`).join('')}</ul></div>
+    </section>` : over ? '' : `<section class="hero"><div><h1>Saison ${esc(s)}</h1><p class="muted">Noch keine Rennen gefahren.</p></div></section>`;
 
-  const podium = last?.Results ? `<div class="card"><h2>Letztes Rennen: ${esc(last.raceName)}${last.provisional ? ' <span class="badge">vorläufig</span>' : ''}</h2>
+  const tile = (label, value, sub, col, click = '') => `<div class="card tile ${click ? 'click' : ''}" style="--c:${col}" ${click ? `onclick="${click}"` : ''}><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
+  const w = last?.Results?.[0];
+  const tiles = lead ? `<div class="tiles">
+      ${tile(over ? 'Weltmeister' : 'WM-Führung', esc(lead.Driver.familyName), `${esc(lead.points)} Punkte · ${esc(lead.wins)} Siege${ds[1] ? ` · ${+lead.points - +ds[1].points} vor ${esc(ds[1].Driver.familyName)}` : ''}`, leadCol, `showDriver('${esc(lead.Driver.driverId)}')`)}
+      ${team ? tile(over ? 'Team-Weltmeister' : 'Team-Führung', esc(team.Constructor.name), `${esc(team.points)} Punkte · ${esc(team.wins)} Siege`, teamColor(team.Constructor.constructorId), `showTeam('${esc(team.Constructor.constructorId)}')`) : ''}
+      ${w ? tile('Letzter Sieger', esc(w.Driver.familyName), esc(last.raceName), teamColor(w.Constructor.constructorId), `location.hash='#/results/${last.round}'`) : ''}
+      ${tile('Saison ' + esc(s), `${run} / ${races.length}`, `<i class="bar"><i style="width:${races.length ? run / races.length * 100 : 0}%;background:var(--red)"></i></i>`, 'var(--red)')}
+    </div>` : '';
+
+  const podium = w ? `<div class="card"><h2>${countryFlag(last.Circuit.Location.country)} ${esc(last.raceName)}${last.provisional ? ' <span class="badge">vorläufig</span>' : ''}</h2>
     <div class="podium">${[1, 0, 2].map(i => {
       const r = last.Results[i]; if (!r) return '<div></div>';
       return `<div class="step p${i + 1}" style="cursor:pointer" onclick="showDriver('${esc(r.Driver.driverId)}')">
-        <div class="pos">P${i + 1}</div>${natFlag(r.Driver.nationality)}
-        <div>${driverName(r.Driver)}</div>
-        <div class="small muted">${esc(r.Constructor.name)}</div>
+        ${avatar(r.Driver, teamColor(r.Constructor.constructorId))}<div class="pos">P${i + 1}</div>
+        <div>${driverName(r.Driver)}</div><div class="small muted">${esc(r.Constructor.name)}</div>
         <div class="small">${esc(r.Time?.time || r.status)}</div></div>`;
     }).join('')}</div>
-    <p style="margin:12px 0 0"><a href="#/results/${last.round}">Komplettes Ergebnis →</a></p></div>` : '';
+    <div class="toolbar" style="margin:14px 0 0">${+s >= 2023 ? `<a class="btn primary" href="#/replay/${esc(last.date)}">▶ Rennen auf der Karte ansehen</a>` : ''}<a class="btn" href="#/results/${last.round}">Ergebnis</a></div></div>` : '';
 
-  const maxD = +ds[0]?.points || 1, maxC = +cs[0]?.points || 1;
-  const miniD = `<div class="card"><h2>Fahrer-WM</h2><table>${ds.slice(0, 10).map(d => {
-    const col = teamColor(d.Constructors.at(-1)?.constructorId);
-    return `<tr class="click" onclick="showDriver('${esc(d.Driver.driverId)}')"><td class="pos">${esc(d.positionText)}</td>
-      <td><span class="teambar" style="background:${col}"></span>${driverName(d.Driver)}</td>
-      <td style="width:35%"><div class="bar"><i style="width:${(+d.points / maxD) * 100}%;background:${col}"></i></div></td>
-      <td class="num"><b>${esc(d.points)}</b></td></tr>`;
-  }).join('')}</table><p style="margin:10px 0 0"><a href="#/standings">Alle Fahrer →</a></p></div>`;
-  const miniC = `<div class="card"><h2>Team-WM</h2><table>${cs.slice(0, 10).map(c => {
-    const col = teamColor(c.Constructor.constructorId);
-    return `<tr class="click" onclick="showTeam('${esc(c.Constructor.constructorId)}')"><td class="pos">${esc(c.positionText)}</td>
-      <td><span class="teambar" style="background:${col}"></span>${esc(c.Constructor.name)}</td>
-      <td style="width:35%"><div class="bar"><i style="width:${(+c.points / maxC) * 100}%;background:${col}"></i></div></td>
-      <td class="num"><b>${esc(c.points)}</b></td></tr>`;
-  }).join('')}</table><p style="margin:10px 0 0"><a href="#/teamstandings">Alle Teams →</a></p></div>`;
-
-  return `${hero}<div class="grid g2 section">${podium}${miniD}${miniC}</div>`;
+  const mini = (title, list, href, row) => `<div class="card"><h2>${title}</h2><table class="mini">${list.map(row).join('')}</table><p style="margin:10px 0 0"><a href="${href}">Alle ansehen →</a></p></div>`;
+  const line = (pos, name, pts, max, col, click) => `<tr class="click" onclick="${click}"><td class="pos">${esc(pos)}</td><td><span class="teambar" style="background:${col}"></span>${name}</td>
+      <td style="width:30%"><div class="bar"><i style="width:${(+pts / (max || 1)) * 100}%;background:${col}"></i></div></td><td class="num"><b>${esc(pts)}</b></td></tr>`;
+  return `${hero}${tiles}<div class="home section">
+    <div class="grid">${podium}<div id="home-news"></div></div>
+    ${ds.length ? mini('Fahrer-WM', ds.slice(0, 10), '#/standings', d => line(d.positionText, driverName(d.Driver), d.points, +ds[0].points, teamColor(d.Constructors.at(-1)?.constructorId), `showDriver('${esc(d.Driver.driverId)}')`)) : ''}
+    ${cs.length ? mini('Team-WM', cs.slice(0, 11), '#/teamstandings', c => line(c.positionText, esc(c.Constructor.name), c.points, +cs[0].points, teamColor(c.Constructor.constructorId), `showTeam('${esc(c.Constructor.constructorId)}')`)) : ''}</div>`;
 };
 views.overview.after = () => {
   const list = $('#sessions');
@@ -516,13 +565,13 @@ views.calendar = async () => {
       : isNext ? `<div class="winner"><span class="badge red">Nächstes Rennen</span></div>` : '';
     const href = w ? `#/results/${r.round}` : `#/circuits/${r.Circuit.circuitId}`;
     return `<a class="card click race-card ${isNext ? 'next' : w ? 'past' : ''}" href="${href}" style="text-decoration:none">
-      <div class="round">${r.round}</div>
+      ${trackMini(r.Circuit.circuitId)}<div class="round">${r.round}</div>
       <div class="date">${fmtD.format(sess[0].start)} – ${fmtD.format(raceDate(r))}</div>
       <h3 style="margin-top:4px">${countryFlag(r.Circuit.Location.country)} ${esc(r.raceName)}</h3>
       <div class="small muted">${sprint}${esc(r.Circuit.circuitName)}</div>${status}</a>`;
   }).join('');
   return `<h1>Rennkalender ${esc(s)}</h1><p class="sub">${races.length} Rennen · Zeiten in deiner Ortszeit · Klick öffnet Ergebnis bzw. Strecke</p>
-    <div class="grid g3">${cards}</div>`;
+    <div class="grid g3">${cards || '<p class="muted">Für diese Saison gibt es noch keinen Kalender.</p>'}</div>`;
 };
 
 // ---------------------------------------------------------------- WM-Stände + Verlauf
@@ -668,7 +717,7 @@ views.results = async (round, tab = 'race') => {
   return `<h1>${countryFlag(race.Circuit.Location.country)} ${esc(race.raceName)} ${esc(s)}</h1>
     <p class="sub">${esc(race.Circuit.circuitName)} · ${fmtDY.format(raceDate(race))}</p>
     <div class="toolbar"><select id="round-sel">${opts}</select>
-      <div class="tabs" style="margin:0">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="tabs" style="margin:0">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div>${+s >= 2023 ? `<a class="btn primary" href="#/replay/${esc(race.date)}">▶ Wiederholung mit Karte</a>` : ''}</div>
     <div class="card" id="res-body">${loading()}</div>`;
 };
 views.results.after = async (view, round, tab = 'race') => {
@@ -773,15 +822,11 @@ views.drivers = async () => {
   const cards = ds.map(d => {
     const team = d.Constructors.at(-1);
     const col = of1People[d.Driver.code]?.colour && +s >= NOW_YEAR - 1 ? of1People[d.Driver.code].colour : teamColor(team?.constructorId);
-    return `<div class="card click person" style="border-top-color:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
-      ${avatar(d.Driver, col)}
-      <div style="flex:1;min-width:0">
-        <div class="small muted">${natFlag(d.Driver.nationality)} ${esc(d.Driver.nationality)}${d.Driver.dateOfBirth ? ` · ${age(d.Driver.dateOfBirth)} J.` : ''}</div>
-        <div style="font-size:17px">${driverName(d.Driver)}</div>
-        <div class="small muted">${esc(team?.name || '')}</div>
-        <div class="small">P${esc(d.positionText)} · ${esc(d.points)} Pkt · ${esc(d.wins)} Siege</div>
-      </div>
-      <div class="bignum tc" style="--tc:${col}">${esc(d.Driver.permanentNumber || '')}</div></div>`;
+    return `<div class="card click drv-card" style="--c:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
+      <div class="num-bg">${esc(d.Driver.permanentNumber || '')}</div>${avatar(d.Driver, col)}
+      <div class="info"><div class="small muted">${natFlag(d.Driver.nationality)} ${esc(team?.name || '')}${d.Driver.dateOfBirth && +s >= NOW_YEAR - 1 ? ` · ${age(d.Driver.dateOfBirth)} J.` : ''}</div>
+        <div class="nm">${driverName(d.Driver)}</div>
+        <div class="kv"><span><b>P${esc(d.positionText)}</b> WM</span><span><b>${esc(d.points)}</b> Punkte</span><span><b>${esc(d.wins)}</b> Siege</span></div></div></div>`;
   }).join('');
   return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Klick für Karriere-Statistiken</p><div class="grid g3">${cards}</div>`;
 };
@@ -922,7 +967,7 @@ views.circuits = async circuitId => {
   const races = await schedule(s);
   const cards = races.map(r => {
     const c = r.Circuit, loc = c.Location;
-    return `<div class="card click" onclick="location.hash='#/circuits/${esc(c.circuitId)}'">
+    return `<div class="card click race-card" onclick="location.hash='#/circuits/${esc(c.circuitId)}'">${trackMini(c.circuitId)}
       <div class="small muted">Runde ${r.round} · ${fmtD.format(raceDate(r))}</div>
       <h3 style="margin-top:4px">${countryFlag(loc.country)} ${esc(c.circuitName)}</h3>
       <div class="small muted">${esc(loc.locality)}, ${esc(loc.country)}</div></div>`;
@@ -951,20 +996,15 @@ async function showCircuit(id) {
     const bb = `${+long - 0.02},${+lat - 0.012},${+long + 0.02},${+lat + 0.012}`;
     const osm = `<iframe title="Karte" style="width:100%;height:280px;border:0;border-radius:8px" loading="lazy"
         src="https://www.openstreetmap.org/export/embed.html?bbox=${bb}&layer=mapnik&marker=${lat},${long}"></iframe>`;
+    const trk = trackById(id);
     openModal(`<h1>${countryFlag(info.Location.country)} ${esc(info.circuitName)}</h1>
       <p class="muted" style="margin-top:0">${esc(info.Location.locality)}, ${esc(info.Location.country)} · ${n} Grand Prix in der Datenbank</p>
-      <div id="circuit-map" class="circuit-map">${loading('Lade Streckenverlauf …')}</div>
+      ${trk ? `<div class="stats"><div class="stat"><b>${(trackGeo(trk).len / 1000).toFixed(2).replace('.', ',')} km</b><span>Länge (gemessen)</span></div>${trk.c.length ? `<div class="stat"><b>${trk.c.length / 4}</b><span>Kurven</span></div>` : ''}<div class="stat"><b>${wins[0] ? esc(wins[0].season) : '–'}</b><span>Erstes Rennen</span></div></div>` : ''}
+      <div id="circuit-map" class="circuit-map">${trk ? '' : osm}</div>
       ${best.length ? `<h3 style="margin-top:14px">Rekordsieger</h3><p>${best.map(([k, v]) => `${esc(k)} <b>${v}×</b>`).join(' · ')}</p>` : ''}
       ${rows ? `<h3>Alle Sieger</h3><div class="table-wrap"><table><thead><tr><th>Jahr</th><th>Sieger</th><th>Team</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
       <p><a href="${esc(info.url)}" target="_blank" rel="noopener">Wikipedia-Artikel →</a></p>`);
-    // Streckenverlauf nachladen. Fehlt er – Strecke vor 2023, oder OpenF1 ist während
-    // einer laufenden Session gesperrt –, bleibt es bei der Umgebungskarte
-    const lay = await circuitLayout(wins).catch(() => null);
-    const slot = $('#circuit-map');
-    if (my !== modalSeq || !slot) return;
-    slot.innerHTML = lay
-      ? `${lay.svg}<p class="small muted" style="margin:6px 0 0">Verlauf aus dem Rennen ${esc(lay.season)} · Positionsdaten von OpenF1</p>`
-      : osm;
+    if (trk) createMap($('#circuit-map'), trk, { cars: false });
   } catch (e) { if (my === modalSeq) openModal(errorBox(e)); }
 }
 
@@ -1131,19 +1171,20 @@ views.champions = async () => {
 function initSeasonSelect() {
   const sel = $('#season');
   const years = [];
-  for (let y = NOW_YEAR; y >= 1950; y--) years.push(y);
+  for (let y = NOW_YEAR + (new Date().getMonth() > 9); y >= 1950; y--) years.push(y);
   sel.innerHTML = years.map(y => `<option ${String(y) === state.season ? 'selected' : ''}>${y}</option>`).join('');
-  if (!years.includes(+state.season)) { state.season = String(NOW_YEAR); sel.value = state.season; }
+  if (!years.includes(+state.season)) { state.season = HOME_SEASON; sel.value = state.season; }
   sel.onchange = () => {
     state.season = sel.value;
-    remember('f1:season', state.season);
-    const keep = ['overview', 'calendar', 'standings', 'teamstandings', 'drivers', 'teams', 'circuits', 'analysis', 'champions', 'duel', 'compare', 'telemetry', 'news', 'live'];
+    try { sessionStorage.setItem('f1:season', state.season); } catch {}
+    const keep = ['overview', 'calendar', 'standings', 'teamstandings', 'drivers', 'teams', 'circuits', 'analysis', 'champions', 'duel', 'compare', 'telemetry', 'news', 'live', 'replay', 'stats'];
     const target = '#/' + (keep.includes(state.route) ? state.route : 'overview');
     if (location.hash === target) render(); else location.hash = target;
   };
 }
 $('#refresh').onclick = () => {
   for (const k in provCache) delete provCache[k];
+  bigCache.clear();
   Cache.clear(k => k.includes(`/${NOW_YEAR}`) || k.includes('/current') || k.includes('latest') || k.startsWith(OF1 + '/sessions'));
   render();
 };
@@ -1151,6 +1192,7 @@ $('#refresh').onclick = () => {
 document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('hashchange', render);
   initSeasonSelect();
+  Cache.tidy();
   render();
   loadPeople();
 });

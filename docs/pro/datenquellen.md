@@ -21,8 +21,18 @@ Analyse, Telemetrie, vorläufige Ergebnisse. Der Browser fragt direkt an.
 - Zeitstempel haben sechs Nachkommastellen – `ts()` in features.js kürzt sie, sonst liefert `Date.parse` `NaN`.
 - `/location` enthält vereinzelt Punkte bei `(0, 0)`; vor dem Zeichnen herausfiltern.
 - **Nicht jedes Rennen hat Positionsdaten.** Monaco 2026 fehlt komplett. Leere Abfragen beantwortet OpenF1 mit `404` „No results found." statt mit `[]` – das ist kein Fehler des Aufrufs. Wer `/location` braucht, nimmt das jüngste Rennen *mit* Daten und greift auf ältere zurück (`circuitLayout()`).
-- Ratenbegrenzung: rund 77 Abfragen in einem Rutsch lösen `429` aus. Im normalen Gebrauch unkritisch, beim Testen über viele Strecken aber Pausen lassen.
-- Warteschlange `of1Q`, 400 ms Abstand.
+- **Höchstens 3 Abfragen je Sekunde und 30 je Minute**, sonst `429` (gemessen 2026-12-28). `of1Q` hält 28 je Minute ein (I-12).
+- `/location` für alle Autos: 3,9 Werte je Sekunde und Auto, zwei Minuten sind rund 1,3 MB, gepackt 115 KB. Koordinaten in Zehntelmetern, passen im Mittel auf 0,8 m zur Form aus `tracks.js`.
+- `/pit`: `date` ist die Ausfahrt; Einfahrt = `date` − `lane_duration`.
+- `/team_radio`: MP3-Dateien bei livetiming.formula1.com, ohne Anmeldung abspielbar.
+- Termine der nächsten Saison stehen schon im Winter in `/meetings` und `/sessions`, bei Jolpica erst kurz vor dem Start.
+- Wer in Runde 1 ausfällt, kann eine einzige Runde mit einem Beginn nach Rennende haben (Verstappen, Monaco 2026).
+
+## MultiViewer — `api.multiviewer.app/api/v1/circuits/<circuit_key>/<Jahr>`
+
+Streckenform, Drehung, Kurven, Streckenposten-Sektoren und bei der Hälfte der Strecken gemessene Mini-Sektor-Grenzen.
+Inoffiziell, nur beim Bauen von `tracks.js` abgefragt (`node tools/build-tracks.mjs`, ergänzt nur Fehlendes; einzelne Strecken mit Nummer erzwingen).
+Ohne Messung sind die Grenzen je Sektor gleichmäßig verteilt (`g: 1`), dort ist die Live-Karte ungenauer.
 
 ## Offizielles F1-Live-Timing — `livetiming.formula1.com`
 
@@ -32,6 +42,7 @@ Analyse, Telemetrie, vorläufige Ergebnisse. Der Browser fragt direkt an.
 - **`Subscribe` meldet immer „ok", auch für ungültige Topic-Namen.** Ob ein Name gültig war, zeigt erst der Snapshot: er enthält nur die gültigen. Neue Topics deshalb immer mit einer Kontrollgruppe bekannter Namen prüfen.
 - Gültig (gemessen 2026-10-11): `SessionInfo`, `SessionStatus`, `SessionData`, `Heartbeat`, `LapCount`, `TrackStatus`, `ExtrapolatedClock`, `WeatherData`, `DriverList`, `TimingData`, `TimingDataF1`, `TimingAppData`, `TimingStats`, `TopThree`, `RaceControlMessages`, `TeamRadio`, `TyreStintSeries`, `CurrentTyres`, `LapSeries`, `PitLaneTimeCollection`.
 - **Nicht** angeboten: `Position`, `CarData` und ihre `.z`-Varianten (nur mit F1TV), `DriverRaceInfo`, `ChampionshipPrediction` (I-06). Deshalb keine Live-Streckenkarte und keine Live-Telemetrie.
+- **Seit 15.10.2026 verlangt F1 für das Archiv (`/static/…/*.jsonStream`) ein F1TV-Abo** (`401`). `/signalrcore` und die Funk-MP3 sind weiter frei (gemessen 2026-12-28; Stand vom 06.12. kam an).
 - Der Feed schickt Deltas. Objekte mit Zahlenschlüsseln patchen Arrays, `_deleted` entfernt Einträge – `merge()` in livetiming.js setzt das um.
 
 ### Felder, deren Bedeutung gemessen werden musste

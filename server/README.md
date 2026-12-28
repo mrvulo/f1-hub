@@ -17,6 +17,7 @@ SignalR-Verbindung verlangt, die eine Seite ohne Hintergrundprozess nicht halten
 | Pfad | Inhalt |
 | --- | --- |
 | `/api/live` | Zusammengeführter Stand des Live-Timings. `?v=<version>` antwortet mit `204`, wenn sich seit der letzten Abfrage nichts geändert hat |
+| `/api/live/stream` | Server-Sent Events: erst der volle Stand, danach alle 250 ms nur geänderte Topics. Den benutzt die App |
 | `/api/live/status` | Kurzfassung für das Menü: läuft gerade eine Session |
 | `/api/news` | Artikel aus sechs Feeds, entdoppelt, mit `removed`-Zähler |
 | `/api/reminders` | Status der Discord-Erinnerungen |

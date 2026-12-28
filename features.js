@@ -300,41 +300,6 @@ function trackMap(pts, segOf, segCol) {
     <text x="${lx}" y="${ly}" text-anchor="${right ? 'end' : 'start'}" style="font-size:${fs}px;fill:var(--text);font-weight:700">Start/Ziel</text></svg>`;
 }
 
-// Streckenverlauf für den Strecken-Bereich, gezeichnet aus einer Runde des jüngsten
-// Rennens ab 2023 (weiter zurück reicht OpenF1 nicht). Jolpica und OpenF1 teilen keinen
-// Schlüssel, die Zuordnung läuft deshalb über das Renndatum: Nachtrennen wie Las Vegas
-// beginnen Samstagnacht Ortszeit, in UTC ist dann schon Sonntag – daher 1,5 Tage Spielraum.
-// Liefert null, wenn es nichts zu zeichnen gibt; der Aufrufer zeigt dann die Umgebungskarte.
-async function circuitLayout(races) {
-  // OpenF1 hat nicht für jedes Rennen Positionsdaten – Monaco 2026 etwa fehlt ganz.
-  // Deshalb das jüngste Rennen MIT Daten, höchstens drei Versuche
-  const recent = races.filter(r => +r.season >= 2023 && r.date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
-  for (const race of recent) {
-    const pts = await layoutPoints(race).catch(() => null);
-    // Eine Farbe: die drei offiziellen Sektorgrenzen stehen nicht in den Positionsdaten,
-    // und gleich lange Drittel würden Grenzen vortäuschen, die es so nicht gibt
-    if (pts) return { svg: trackMap(pts, () => 0, ['var(--red)']), season: race.season };
-  }
-  return null;
-}
-
-async function layoutPoints(race) {
-  const ttl = 30 * DAY, day = Date.parse(race.date);
-  const sessions = await of1(`/sessions?year=${race.season}&session_type=Race`, ttl);
-  const sess = sessions.find(s => s.session_name === 'Race' && Math.abs(ts(s.date_start) - day) < 1.5 * DAY);
-  if (!sess) return null;
-  // Eine Runde aus dem frühen Rennverlauf: Runde 1 beginnt in der Startaufstellung und
-  // eine Outlap führt durch die Boxengasse – beides verzerrt die Kontur
-  const laps = await of1(`/laps?session_key=${sess.session_key}&lap_number=6`, ttl);
-  const lap = laps.find(l => l.lap_duration && !l.is_pit_out_lap && l.date_start);
-  if (!lap) return null;
-  const from = ts(lap.date_start), to = from + lap.lap_duration * 1000;
-  const loc = await of1(`/location?session_key=${sess.session_key}&driver_number=${lap.driver_number}`
-    + `&date>=${encodeURIComponent(new Date(from).toISOString())}&date<${encodeURIComponent(new Date(to).toISOString())}`, ttl);
-  const pts = loc.filter(p => p.date && (p.x || p.y)).map(p => ({ t: ts(p.date), x: +p.x, y: +p.y })).sort((a, b) => a.t - b.t);
-  return pts.length >= 50 ? pts : null;
-}
-
 views.telemetry = async sessionKey => {
   const s = state.season;
   if (+s < 2023) return `<h1>Telemetrie</h1><div class="note">Telemetrie- und Positionsdaten liefert OpenF1 erst ab der Saison 2023. Wähle oben eine neuere Saison.</div>`;
@@ -462,3 +427,57 @@ function telemetryHtml({ T, best, nums, cols, dn, loc }) {
       ${distChart(lineSeries(r => r.gear), { xMax: Lc, yMin: 0, yMax: 8, height: 140, yTicks: 4, yLabel: 'Gang' })}
       <p class="small muted">Distanz aus der Geschwindigkeit integriert und auf eine gemeinsame Rundenlänge (${(Lc / 1000).toFixed(2)} km) normiert – Abweichungen von ~1 % sind normal. Abtastrate ca. 3,7 Hz.</p></div>`;
 }
+
+// ---------------------------------------------------------------- Statistik einer Saison
+// Alles aus den Ergebnissen gerechnet: Start- und Zielplätze, gewonnene Plätze, Ausfälle, Konstanz
+let statSort = ['pts', -1];
+views.stats = async () => {
+  const s = state.season;
+  const [results, sprints] = await Promise.all([ergRaces(`/${s}/results.json`), +s >= 2021 ? ergRaces(`/${s}/sprint.json`).catch(() => []) : []]);
+  if (!results.length) return `<h1>Statistik ${esc(s)}</h1><p class="muted">Noch keine Rennergebnisse vorhanden.</p>`;
+  const by = {};
+  for (const race of results) for (const r of race.Results) {
+    const x = by[r.Driver.driverId] ||= { d: r.Driver, starts: 0, grid: [], fin: [], gain: 0, wins: 0, pod: 0, pts: 0, dnf: 0, top: 0, hist: {} };
+    x.team = r.Constructor; x.pts += +r.points;
+    if (!startedStatus(r.status)) continue;
+    x.starts++;
+    if (+r.grid) x.grid.push(+r.grid);
+    if (/^\d+$/.test(r.positionText)) {
+      const p = +r.position;
+      x.fin.push(p); x.hist[p] = (x.hist[p] || 0) + 1;
+      if (+r.grid) x.gain += r.grid - p;
+      x.wins += p === 1; x.pod += p <= 3; x.top += +r.points > 0;
+    }
+    if (!finishedStatus(r.status)) x.dnf++;
+  }
+  for (const race of sprints) for (const r of race.SprintResults || []) if (by[r.Driver.driverId]) by[r.Driver.driverId].pts += +r.points;
+  const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  const rows = Object.values(by).filter(x => x.starts).map(x => {
+    const f = mean(x.fin);
+    return { ...x, name: x.d.familyName, g: mean(x.grid), f, sd: x.fin.length > 2 ? Math.sqrt(mean(x.fin.map(p => (p - f) ** 2))) : null, rate: x.top / x.starts * 100 };
+  });
+  const field = Math.max(...rows.flatMap(x => x.fin), 10);
+  const COLS = [['name', 'Fahrer', 1], ['starts', 'Rennen', -1], ['pts', 'Punkte', -1], ['wins', 'Siege', -1], ['pod', 'Podien', -1], ['g', 'Ø Start', 1], ['f', 'Ø Ziel', 1], ['gain', 'Plätze ±', -1], ['rate', 'In Punkten', -1], ['sd', 'Streuung', 1], ['dnf', 'Ausfälle', -1]];
+  views.stats.table = () => {
+    const [k, dir] = statSort;
+    const list = [...rows].sort((a, b) => k === 'name' ? dir * a.name.localeCompare(b.name) : a[k] == null ? 1 : b[k] == null ? -1 : dir * (a[k] - b[k]) || b.pts - a.pts);
+    return `<thead><tr>${COLS.map(([c, l]) => `<th class="${c === 'name' ? '' : 'num'}"><button data-k="${c}" class="th-sort${c === k ? ' on' : ''}">${l}${c === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}<th>Zielplätze 1–${field}</th></tr></thead><tbody>${list.map(x => {
+      const col = teamColor(x.team.constructorId), max = Math.max(...Object.values(x.hist), 1);
+      const bars = Array.from({ length: field }, (_, i) => `<i title="P${i + 1}: ${x.hist[i + 1] || 0}×" style="height:${(x.hist[i + 1] || 0) / max * 100}%;background:${col}"></i>`).join('');
+      return `<tr class="click" onclick="showDriver('${esc(x.d.driverId)}')"><td><span class="teambar" style="background:${col}"></span>${driverName(x.d)}</td><td class="num">${x.starts}</td><td class="num"><b>${x.pts}</b></td><td class="num">${x.wins || ''}</td><td class="num">${x.pod || ''}</td>
+        <td class="num">${num1(x.g)}</td><td class="num">${num1(x.f)}</td><td class="num"><span class="${x.gain > 0 ? 'gain' : x.gain < 0 ? 'loss' : ''}">${x.gain > 0 ? '+' : ''}${x.gain}</span></td><td class="num">${Math.round(x.rate)} %</td><td class="num">${num1(x.sd)}</td><td class="num">${x.dnf || ''}</td><td><div class="hist">${bars}</div></td></tr>`;
+    }).join('')}</tbody>`;
+  };
+  views.stats.cols = COLS;
+  return `<h1>Statistik ${esc(s)}</h1><p class="sub">Spaltenkopf anklicken zum Sortieren. Streuung: je kleiner, desto gleichmäßiger die Zielplätze. Punkte einschließlich Sprint.</p>
+    <div class="card table-wrap"><table id="stat-table">${views.stats.table()}</table></div>`;
+};
+views.stats.after = () => {
+  const t = $('#stat-table');
+  if (t) t.onclick = e => {
+    const k = e.target.dataset?.k;
+    if (!k) return;
+    statSort = [k, statSort[0] === k ? -statSort[1] : views.stats.cols.find(c => c[0] === k)[2]];
+    t.innerHTML = views.stats.table();
+  };
+};

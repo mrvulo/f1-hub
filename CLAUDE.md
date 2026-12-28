@@ -30,7 +30,9 @@ Größere Umbauten zuerst in `~/f1hub/public/_neu/` testen, dann erst die echte 
 | `index.html`, `*.js`, `*.css`, Icons | der Client, muss in der Wurzel bleiben (I-04) |
 | `app.js` | Router, Datenabruf, Kalender, Ergebnisse, WM, Profile, Strecken, Analyse |
 | `features.js` | Duelle, Vergleich, Telemetrie samt `trackMap()` |
-| `live.js` | Live-Timing, Stints, News – braucht den Server |
+| `map.js`, `tracks.js` | Streckenkarte für Live, Wiederholung und Kalender; `tracks.js` ist erzeugt (`tools/build-tracks.mjs`) |
+| `replay.js` | Rennwiederholung mit echten Positionen und Boxenfunk (OpenF1) |
+| `live.js` | Live-Timing, Live-Karte, Stints, WM live, News – braucht den Server |
 | `champions.js` | Weltmeister bis 2025, spätere zur Laufzeit |
 | `server/` | Heimserver: Live-Timing-Proxy, News-Aggregator, Discord – Betrieb in [server/README.md](server/README.md) |
 | `tools/check.mjs` | Prüfskript |
@@ -67,6 +69,7 @@ Boxenstopps verloren. Vorher `cp -p src/*.js backup/src-$(date +%Y%m%d-%H%M)/`.
 - Live-Tabelle ohne Querscrollen (I-03)
 - Client bleibt statisch in der Wurzel (I-04)
 - Ohne N100 fallen nur Live und News weg (I-05)
-- Positionen und Telemetrie gibt es im freien Live-Timing nicht – nicht erneut versuchen (I-06)
+- Positionen und Telemetrie gibt es im freien Live-Timing nicht – nicht erneut versuchen (I-06); die Live-Karte rechnet aus Mini-Sektoren (I-14)
+- OpenF1: höchstens 28 Abfragen je Minute (I-12); wenig Daten, nichts Großes speichern (I-13)
 - Feldbedeutungen im Live-Feed erst messen, dann anzeigen (I-07, I-08, I-09)
 - Farben für Text aus Variablen; keine Variablen in SVG-Attributen; Teamfarben durch `ink()` (I-11)

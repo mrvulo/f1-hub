@@ -26,6 +26,10 @@ let pingTimer = null;
 let watchdog = null;
 let retry = 0;
 
+// Geänderte Topics seit der letzten Auslieferung an die offenen Browser (stream())
+const dirty = new Set();
+let fullNext = false;
+
 const log = (...a) => console.log(new Date().toISOString(), '[livetiming]', ...a);
 
 // F1 schickt Deltas: Objekte werden rekursiv gemischt, Objekte mit Zahlen-Schlüsseln patchen Arrays
@@ -65,14 +69,42 @@ function notePitTimes(payload) {
   }
 }
 
+// Welchen Mini-Sektor hat ein Auto zuletzt durchfahren? Nur aus den Rohmeldungen sicher ablesbar: im
+// zusammengeführten Stand sieht ein Segment aus der Vorrunde genauso aus wie ein eben befahrenes.
+// Daraus rechnet der Client die Orte auf der Karte. i = Nummer in der Runde, k = laufende Nummer
+export const passed = {};
+let passCount = 0;
+export function notePassed(lines, merged, now = Date.now()) {
+  const seq = x => (Array.isArray(x) ? x : Object.values(x || {}));
+  for (const [num, line] of Object.entries(lines || {})) {
+    for (const [s, sector] of Object.entries(line?.Sectors || {})) for (const [i, g] of Object.entries(sector?.Segments || {})) {
+      if (!g?.Status) continue;
+      const all = seq(merged?.[num]?.Sectors), n = all.reduce((a, x) => a + seq(x.Segments).length, 0);
+      const flat = all.slice(0, +s).reduce((a, x) => a + seq(x.Segments).length, 0) + +i, last = passed[num];
+      // F1 färbt schon gemeldete Segmente nachträglich um – das ist kein Vorankommen. Nach 20 s ohne
+      // Fortschritt (Box, Verbindungslücke) zählt aber jede Meldung, sonst hinge das Auto eine halbe Runde
+      if (last && n && now - last.t < 20000) { const step = (flat - last.i + n) % n; if (step === 0 || step > n / 2) continue; }
+      passed[num] = { i: flat, k: ++passCount, t: now };
+    }
+  }
+}
+
 function apply(topic, payload) {
   if (topic === 'PitLaneTimeCollection') notePitTimes(payload);
   const before = live.data.SessionInfo?.Key;
   live.data[topic] = merge(live.data[topic], payload);
   live.version++;
+  if (topic === 'TimingData') {
+    notePassed(payload?.Lines, live.data.TimingData?.Lines);
+    // In der Box endet die Fahrt; danach zählt der erste gemeldete Mini-Sektor neu
+    for (const [num, l] of Object.entries(payload?.Lines || {})) if (l?.InPit === true) delete passed[num];
+    dirty.add('Passed');
+  }
+  dirty.add(topic === 'PitLaneTimeCollection' ? 'PitStops' : topic);
   // Neue Session: frisch verbinden, damit keine Zeilen der alten Session übrig bleiben
   if (topic === 'SessionInfo' && before && payload?.Key && payload.Key !== before) {
     for (const k of Object.keys(pitStops)) delete pitStops[k];
+    for (const k of Object.keys(passed)) delete passed[k];
     log('new session', payload.Key, '- reconnecting for a fresh snapshot');
     reconnect(1000);
   }
@@ -114,12 +146,16 @@ async function connect() {
       let msg;
       try { msg = JSON.parse(part); } catch { continue; }
       if (msg.type === 3 && msg.result) {
+        // Sessionwechsel während einer Verbindungslücke: dann fehlt die Meldung in apply()
+        const was = live.data.SessionInfo?.Key;
+        if (was && was !== msg.result.SessionInfo?.Key) for (const o of [pitStops, passed]) for (const k of Object.keys(o)) delete o[k];
         live.data = {};
         for (const [topic, val] of Object.entries(msg.result)) {
           if (topic === 'PitLaneTimeCollection') notePitTimes(val);
           live.data[topic] = val;
         }
         live.version++;
+        fullNext = true; // Alles ersetzen, auch Topics, die es in der neuen Session nicht mehr gibt
         log('snapshot for', live.data.SessionInfo?.Meeting?.Name, live.data.SessionInfo?.Name);
       } else if (msg.type === 1 && msg.target === 'feed') {
         const [topic, payload] = msg.arguments || [];
@@ -153,15 +189,15 @@ export function startLiveTiming() {
   connect();
 }
 
-// Kompakter Zustand für die App
-export function liveSnapshot() {
+// Kompakter Zustand für die App. Mit `only` nur die genannten Topics
+export function liveSnapshot(only) {
   const d = live.data;
   const info = d.SessionInfo || {};
   const archive = info.ArchiveStatus?.Status;
   const rcm = d.RaceControlMessages?.Messages;
   const radio = d.TeamRadio?.Captures;
   const list = x => (Array.isArray(x) ? x : x ? Object.values(x) : []);
-  return {
+  const snap = {
     connected: live.connected,
     // Eine Session gilt als aktiv, solange F1 ihr Archiv noch nicht abgeschlossen hat
     active: Boolean(info.Key) && archive !== 'Complete',
@@ -172,9 +208,36 @@ export function liveSnapshot() {
       SessionInfo: d.SessionInfo, SessionStatus: d.SessionStatus, LapCount: d.LapCount,
       TrackStatus: d.TrackStatus, ExtrapolatedClock: d.ExtrapolatedClock, WeatherData: d.WeatherData,
       DriverList: d.DriverList, TimingData: d.TimingData, TimingAppData: d.TimingAppData,
-      TimingStats: d.TimingStats, PitStops: pitStops,
+      TimingStats: d.TimingStats, PitStops: pitStops, Passed: passed,
       RaceControlMessages: list(rcm).slice(-60),
       TeamRadio: list(radio).slice(-30),
     },
   };
+  if (only) for (const k of Object.keys(snap.data)) if (!only.has(k)) delete snap.data[k];
+  return snap;
 }
+
+// Server-Sent Events: jeder Browser bekommt erst den vollen Stand, danach alle 250 ms nur die
+// Topics, die sich geändert haben. Schneller als Abfragen und bei Stillstand ohne Last.
+const clients = new Set();
+let wasConnected = false;
+export function stream(res) {
+  res.write(`data: ${JSON.stringify({ full: true, ...liveSnapshot() })}\n\n`);
+  clients.add(res);
+  res.on('close', () => clients.delete(res));
+}
+setInterval(() => {
+  const news = [...dirty].filter(k => k !== 'Heartbeat' && k !== 'TopThree');
+  const turned = wasConnected !== live.connected;
+  if (!news.length && !turned && !fullNext) return dirty.clear();
+  wasConnected = live.connected;
+  if (clients.size) {
+    const msg = `data: ${JSON.stringify(fullNext ? { full: true, ...liveSnapshot() } : liveSnapshot(new Set(news)))}\n\n`;
+    // Hängt ein Browser hinterher, trennen: er verbindet sich neu und bekommt den vollen Stand
+    for (const c of clients) if (c.writableLength > 4e6) c.destroy(); else c.write(msg);
+  }
+  fullNext = false;
+  dirty.clear();
+}, 250);
+// Leerzeile hält die Verbindung auch dann offen, wenn nichts passiert
+setInterval(() => { for (const c of clients) c.write(': ok\n\n'); }, 20000);

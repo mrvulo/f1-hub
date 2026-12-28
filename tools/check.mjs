@@ -84,7 +84,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let stintRows = null;
 try {
   const head = live.slice(live.indexOf('const TRACK = {'), live.indexOf('function drawLive'));
-  stintRows = new Function('esc', 'var views = {};\n' + head + '\nreturn stintRows;')(esc);
+  stintRows = new Function('esc', 'recall', 'var views = {};\n' + head + '\nreturn stintRows;')(esc, () => null);
 } catch (e) { bad('I-08', `stintRows nicht ladbar: ${e.message}`); }
 if (stintRows) {
   const out = stintRows({
@@ -116,13 +116,32 @@ check('I-09', !/PitLaneTimeCollection:\s*d\.PitLaneTimeCollection/.test(lt),
 // fill="var(--x)" als Attribut werten nicht alle Browser aus – nur style="fill:var(--x)" ist verlässlich.
 // Erfasst auch Farben, die über eine Variable ins Attribut wandern, sofern sie dort als var( stehen.
 const svgVar = [];
-for (const f of ['app.js', 'features.js', 'live.js', 'index.html']) {
+for (const f of ['app.js', 'features.js', 'live.js', 'map.js', 'replay.js', 'index.html']) {
   read(f).split('\n').forEach((l, i) => { if (/\b(fill|stroke|stop-color)="var\(/.test(l)) svgVar.push(`${f}:${i + 1}`); });
 }
 check('I-11', !svgVar.length, 'keine CSS-Variablen in SVG-Attributen', `var() im SVG-Attribut: ${svgVar.join(', ')} – in style="…" verschieben`);
 const inkSrc = read('app.js');
 check('I-11', /function ink\(/.test(inkSrc) && /return ink\(TEAM_COLORS\[id\]\)/.test(inkSrc),
   'Teamfarben laufen durch ink() – im hellen Thema lesbar', 'teamColor() gibt Farben ohne ink() aus – helle Teamfarben verschwinden auf Weiß');
+
+// ---------------------------------------------------------------- I-12 OpenF1-Grenze
+const perMin = +(/const of1Q = makeQueue\(\d+, (\d+)/.exec(inkSrc)?.[1] || 0);
+check('I-12', perMin > 0 && perMin < 30, `OpenF1 höchstens ${perMin} Abfragen je Minute (Grenze 30)`, 'of1Q ohne Minutengrenze unter 30 – OpenF1 antwortet dann mit 429');
+
+// ---------------------------------------------------------------- I-13 Datensparsam
+const kb = tracked.filter(f => existsSync(join(ROOT, f))).reduce((n, f) => n + readFileSync(join(ROOT, f)).length, 0) / 1024;
+check('I-13', kb < 600, `Projekt ${Math.round(kb)} KB (Grenze 600)`, `Projekt ${Math.round(kb)} KB – über 600 KB, aufräumen`);
+check('I-13', /ttl === MEM \|\| s\.length > 100e3/.test(inkSrc) && /Cache\.tidy\(\)/.test(inkSrc), 'große Antworten bleiben im Arbeitsspeicher, Abgelaufenes wird beim Start gelöscht', 'Browserspeicher wird nicht begrenzt');
+
+// ---------------------------------------------------------------- I-14 Mini-Sektor-Durchfahrten, am Verhalten geprüft
+{
+  const src = block(lt, 'export function notePassed', '\nfunction apply');
+  const passed = {}, seg = n => ({ Segments: Array.from({ length: n }, () => ({ Status: 2048 })) }), merged = { 1: { Sectors: [seg(5), seg(9), seg(10)] } };
+  const note = new Function('passed', `let passCount = 0; return function${src}`)(passed);
+  const hit = (s, i, t) => { note({ 1: { Sectors: { [s]: { Segments: { [i]: { Status: 2049 } } } } } }, merged, t); return passed[1].i; };
+  const got = [hit(1, 2, 0), hit(0, 4, 1e3), hit(2, 3, 9e3), hit(2, 9, 18e3), hit(0, 0, 21e3), hit(2, 5, 60e3)].join(',');
+  check('I-14', got === '7,7,17,23,0,19', 'Durchfahrten zählen vorwärts, Umfärben nicht, neue Runde beginnt bei 0, nach einer Lücke geht es weiter', `Durchfahrten falsch gezählt: ${got} statt 7,7,17,23,0,19`);
+}
 
 console.log(failed ? `\n${failed} Fehler.` : '\nAlles grün.');
 process.exit(failed ? 1 : 0);

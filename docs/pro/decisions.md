@@ -40,3 +40,12 @@ Format: Datum · Entscheidung · Quelle (Zitat / Commit / assumed) · Feature
 - 2026-10-11 · assumed · Unter 1100 px wird die Leiste zur Schublade – darunter passt die Live-Tabelle neben der offenen Leiste nicht (gemessen) · F033 · I-03
 - 2026-10-11 · assumed · „Live" bleibt wie bisher nur während einer Session in der Leiste · F033
 - 2026-10-11 · assumed · Im hellen Thema werden zu helle Teamfarben abgedunkelt statt durch andere ersetzt; sie bleiben erkennbar · F033
+
+## 2026-12-28 — Ausbau zum Rennzentrum
+
+- 2026-12-28 · Den F1 Hub ausbauen: besser als vergleichbare Seiten, Karte mit Positionen, Boxenfunk, schnellste Daten, neues Icon; alles andere zu F1 löschen, wenig Daten · user (Sprache): „Ich will nur noch dieses F1 Hub … dass man genau sieht, wo die Positionen sind, die Funkdinger" · F028, F029, F034, F035, F037, F038, F045–F048 · I-13
+- 2026-12-28 · assumed · Live-Karte über Mini-Sektor-Durchfahrten statt F1TV-Abo oder OpenF1-Bezahlzugang – I-01 bleibt, F025 lebt damit in anderer Form wieder auf · F045 · I-14
+- 2026-12-28 · assumed · Streckenformen fest in `tracks.js` (47 KB) statt sie je Aufruf aus OpenF1 zu zeichnen: sofort da, auch während einer Session · ersetzt den Weg aus F024
+- 2026-12-28 · assumed · Server schickt Änderungen per Server-Sent Events alle 250 ms statt Abfrage alle 2 s · F046
+- 2026-12-28 · assumed · Januar und Februar startet die App mit der Vorsaison und zeigt den Countdown zum Auftakt; die Saisonwahl gilt nur je Besuch · F035
+- 2026-12-28 · assumed · Icon: rotes Feld, „F1" als eigene Flächen, Streckenlinie von Spa im Hintergrund – kein offizielles Logo · F008

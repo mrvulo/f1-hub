@@ -51,7 +51,7 @@ function parse(xml, feed) {
     let summary = strip(rawDesc).replace(/\s*(Weiterlesen|Read more|Keep reading)\s*$/i, '');
     if (summary.length > 260) summary = summary.slice(0, 257).replace(/\s\S*$/, '') + ' …';
     return { title: strip(tag(b, 'title')), link, summary, image, date, source: feed.name, lang: feed.lang };
-  }).filter(x => x.title && x.link);
+  }).filter(x => x.title && /^https?:/i.test(x.link));
 }
 
 // Mehrere Quellen syndizieren denselben Text; Motorsport.com DE und Formel1.de

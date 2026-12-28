@@ -47,7 +47,16 @@ function banner() {
 }
 // Banner nach jedem Aufbau der Übersicht wieder einsetzen
 const overviewAfter = views.overview.after;
-views.overview.after = (...a) => { overviewAfter?.(...a); banner(); };
+views.overview.after = async (...a) => {
+  overviewAfter?.(...a);
+  banner();
+  const box = $('#home-news');
+  if (!SERVER || !box) return;
+  const n = await api('/api/news').catch(() => null);
+  if (!n?.items?.length || !box.isConnected) return;
+  const de = n.items.filter(x => x.lang === 'de');
+  box.innerHTML = `<div class="card"><h2>News</h2>${(de.length > 4 ? de : n.items).slice(0, 5).map(x => `<a class="news-line" href="${esc(x.link)}" target="_blank" rel="noopener"><b>${esc(x.title)}</b><span class="small muted">${esc(x.source)} · ${ago(x.date)}</span></a>`).join('')}<p style="margin:10px 0 0"><a href="#/news">Alle News →</a></p></div>`;
+};
 
 // ---------------------------------------------------------------- Live-Timing
 const TRACK = {
@@ -77,6 +86,7 @@ const vals = x => (Array.isArray(x) ? x : x ? Object.values(x) : []);
 const timeCls = o => (o?.OverallFastest ? 'purple' : o?.PersonalFastest ? 'green' : '');
 
 let liveData = null;
+let liveDelay = Math.max(0, Math.min(120, +recall('f1:delay') || 0));
 
 views.live = async () => {
   if (!SERVER) return `<h1>Live-Timing</h1>${noServerNote('Das Live-Timing')}`;
@@ -84,35 +94,103 @@ views.live = async () => {
 };
 views.live.after = () => {
   if (!SERVER) return;
-  let version = null;
   const token = render.token;
-  const poll = async () => {
-    try {
-      const snap = await api(`/api/live${version != null ? `?v=${version}` : ''}`);
-      if (stale(token)) return;
-      if (snap) { version = snap.version; liveData = snap; drawLive(); }
-    } catch {
-      if (!stale(token)) $('#live-root').innerHTML = serverDown();
-    }
+  liveData = null; liveMap = null; liveCars = {};
+  // Der Server schickt Änderungen von selbst. Die TV-Verzögerung hält jede Nachricht so lange zurück,
+  // wie das Fernsehbild hinterherhinkt; der erste volle Stand erscheint sofort.
+  let queue = [], tries = 0;
+  const src = new EventSource(`${SERVER}/api/live/stream`);
+  const take = m => {
+    liveData = m.full || !liveData ? m : { ...liveData, ...m, data: { ...liveData.data, ...m.data } };
+    if (m.data.TimingData) trackLiveCars(liveData.data);
+    liveDirty = true;
   };
+  src.onmessage = e => {
+    tries = 0;
+    const m = JSON.parse(e.data);
+    if (!liveData) return take(m);
+    queue.push({ at: Date.now(), m });
+  };
+  // Der Browser verbindet von selbst neu; erst nach dem dritten Fehlschlag Bescheid geben
+  // readyState 2: der Server hat die Verbindung abgelehnt, dann versucht es der Browser nicht noch einmal
+  src.onerror = () => {
+    if ((++tries < 3 && src.readyState !== 2) || stale(token)) return;
+    const root = $('#live-root');
+    liveData = null; liveMap = null; queue = []; root._key = null;
+    root.innerHTML = serverDown();
+  };
+  state.cleanup.push(() => src.close());
   $('#live-root').onclick = e => {
     const b = e.target.closest('.live-tabs button');
-    if (!b || b.dataset.tab === liveTab) return;
-    liveTab = b.dataset.tab;
-    try { localStorage.setItem('f1:livetab', liveTab); } catch {}
-    drawLive();
+    if (b) { liveTab = b.dataset.tab; remember('f1:livetab', liveTab); liveDirty = true; return; }
+    const d = e.target.closest('[data-delay]');
+    if (d) { liveDelay = Math.max(0, Math.min(120, liveDelay + +d.dataset.delay)); remember('f1:delay', liveDelay || null); $('#live-delay').textContent = `${liveDelay} s`; }
   };
-  poll();
-  state.timers.push(setInterval(poll, 2000));
+  state.timers.push(setInterval(() => {
+    while (queue.length && Date.now() - queue[0].at >= liveDelay * 1000) take(queue.shift().m);
+    if (liveDirty && liveData) { liveDirty = false; drawLive(); }
+  }, 200));
   state.timers.push(setInterval(tickClock, 1000));
+  const loop = () => { if (stale(token)) return; moveLiveCars(); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
 };
+let liveDirty = false, liveMap = null, liveCars = {};
+// Farben kommen aus dem Feed und landen in style – nur echte Farbwerte durchlassen
+const hexCol = c => (/^[0-9a-f]{6}$/i.test(c || '') ? '#' + c : '#888888');
+const setHtml = (el, html) => { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
+
+// ---------------------------------------------------------------- Autos auf der Karte
+// Freie Positionsdaten gibt es live nicht (I-06). Aber jede Mini-Sektor-Meldung sagt, dass ein Auto
+// gerade eine bekannte Stelle der Strecke passiert hat. Dazwischen fährt der Punkt mit der letzten
+// Rundenzeit weiter und wartet spätestens an der nächsten Grenze auf die nächste Meldung.
+function trackLiveCars(d) {
+  const now = performance.now();
+  for (const [num, t] of Object.entries(d.TimingData?.Lines || {})) {
+    const c = liveCars[num] ||= { n: 0, k: null, at: now, idx: null, shown: null };
+    c.off = Boolean(t.Retired || t.KnockedOut);
+    c.pit = Boolean(t.InPit);
+    c.stop = Boolean(t.Stopped);
+    c.lap = lapMs(t.LastLapTime?.Value) || lapMs(t.BestLapTime?.Value) || 90e3;
+    c.n = vals(t.Sectors).reduce((a, s) => a + vals(s.Segments).length, 0);
+    const p = d.Passed?.[num];
+    // Aus der Box kommt ein Auto ohne Ort zurück, bis es den ersten Mini-Sektor meldet
+    if (!p) c.idx = null;
+    else if (p.k !== c.k) { c.k = p.k; c.idx = p.i; c.at = now; }
+  }
+}
+const lapMs = s => { const m = /^(?:(\d+):)?(\d+)\.(\d+)$/.exec(s || ''); return m ? ((+m[1] || 0) * 60 + +m[2]) * 1000 + +m[3].padEnd(3, '0') : 0; };
+// Ende des Mini-Sektors i als Rundenanteil; passt die Zahl nicht zur Strecke, gleichmäßig verteilen
+const segEnd = (trk, i, n) => (i < 0 ? 0 : i >= n - 1 ? 1 : trk.m.length === n - 1 ? trk.m[i] / 1000 : (i + 1) / n);
+function carFraction(c, trk, geo, now) {
+  const n = c.n, i = c.idx, a = i >= n - 1 ? 0 : segEnd(trk, i, n), b = segEnd(trk, i >= n - 1 ? 0 : i + 1, n);
+  const f = c.stop ? a : geo.fracAt(Math.min(geo.timeAt(b), geo.timeAt(a) + (now - c.at) / c.lap));
+  if (c.shown == null) return (c.shown = f);
+  // Sanft aufholen, nie rückwärts fahren
+  // War die Seite im Hintergrund, stand die Animation still: dann gleich an die richtige Stelle
+  if (now - (c.seen || now) > 2000) { c.seen = now; return (c.shown = f); }
+  const gap = ((f - c.shown) % 1 + 1) % 1, dt = (now - (c.seen || now)) / 1000;
+  c.seen = now;
+  if (gap < 0.5) c.shown = (c.shown + gap * Math.min(1, dt * 4)) % 1;
+  return c.shown;
+}
+function moveLiveCars() {
+  if (!liveMap || !liveData?.active) return;
+  const now = performance.now(), drv = liveData.data.DriverList || {}, lines = liveData.data.TimingData?.Lines || {}, list = [];
+  for (const [num, c] of Object.entries(liveCars)) {
+    if (c.off || c.pit || !c.n || c.idx == null) { c.shown = null; continue; }
+    const [x, y] = liveMap.geo.at(carFraction(c, liveMap.track, liveMap.geo, now));
+    list.push({ id: num, x, y, tla: drv[num]?.Tla || num, col: hexCol(drv[num]?.TeamColour), dim: c.stop });
+  }
+  liveMap.cars(list);
+  if (now - (liveMap.tidy || 0) > 300) { liveMap.tidy = now; liveMap.declutter(list.map(c => c.id).sort((a, b) => (+lines[a]?.Position || 99) - (+lines[b]?.Position || 99))); }
+}
 
 function remaining() {
   const c = liveData?.data.ExtrapolatedClock;
   if (!c?.Remaining) return '';
   const [h, m, s] = c.Remaining.split(':').map(Number);
   let sec = h * 3600 + m * 60 + s;
-  if (c.Extrapolating) sec -= (Date.now() - Date.parse(c.Utc)) / 1000;
+  if (c.Extrapolating) sec -= (Date.now() - Date.parse(c.Utc)) / 1000 - liveDelay;
   sec = Math.max(0, Math.round(sec));
   return `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
@@ -146,7 +224,7 @@ function timingRows(d, isRace, isQuali) {
     .map(([num, t]) => ({ num, t, drv: drivers[num] || {}, app: app[num] || {} }))
     .sort((a, b) => (+a.t.Position || +a.t.Line || 99) - (+b.t.Position || +b.t.Line || 99))
     .map(({ num, t, drv, app: ta }) => {
-      const col = '#' + (drv.TeamColour || '888888');
+      const col = hexCol(drv.TeamColour);
       const stints = vals(ta.Stints);
       const cur = stints.at(-1) || {};
       const tyre = cur.Compound ? `<span class="tyre t-${esc(cur.Compound)}" title="${esc(cur.Compound)}${cur.New === 'false' ? ' (gebraucht)' : ''}">${TYRE_LETTER[cur.Compound] || '?'}</span><span class="muted small">${cur.TotalLaps ?? ''}</span>` : '';
@@ -241,77 +319,112 @@ function stintRows(d) {
     }).join('');
 }
 
+// ---------------------------------------------------------------- WM-Stand, wenn das Rennen jetzt endete
+const POINTS = { Race: [25, 18, 15, 12, 10, 8, 6, 4, 2, 1], Sprint: [8, 7, 6, 5, 4, 3, 2, 1] };
+let wmBase = null, wmAt = 0;
+function wmRows(d, kind) {
+  // Alle zehn Minuten auffrischen: zwischen Sprint und Rennen ändert sich der Ausgangsstand
+  if (Date.now() - wmAt > 10 * MIN) {
+    wmAt = Date.now();
+    driverStandings(NOW_YEAR).then(x => { wmBase = x; liveDirty = true; }).catch(() => { wmAt = Date.now() - 9.5 * MIN; });
+  }
+  if (!wmBase) return '<tr><td colspan="6" class="muted">Lade WM-Stand …</td></tr>';
+  const now = Object.values(d.TimingData?.Lines || {}).filter(t => !t.Retired), byTla = {};
+  for (const t of now) byTla[d.DriverList?.[t.RacingNumber]?.Tla] = POINTS[kind][+t.Position - 1] || 0;
+  const base = new Map(wmBase.map((x, i) => [x.Driver.code, { name: driverName(x.Driver), col: teamColor(x.Constructors.at(-1)?.constructorId), pts: +x.points, was: i + 1 }]));
+  // Wer noch keine Punkte hat, fehlt vor dem ersten Rennen im WM-Stand
+  for (const x of Object.values(d.DriverList || {})) if (x.Tla && !base.has(x.Tla)) base.set(x.Tla, { name: esc(x.BroadcastName || x.Tla), col: hexCol(x.TeamColour), pts: 0, was: null });
+  return [...base].map(([tla, x]) => ({ ...x, add: byTla[tla] || 0, sum: x.pts + (byTla[tla] || 0) })).sort((a, b) => b.sum - a.sum || (a.was || 99) - (b.was || 99))
+    .map((x, i) => {
+      const up = x.was ? x.was - i - 1 : 0;
+      return `<tr><td class="pos">${i + 1}</td><td>${up > 0 ? `<span class="gain">▲${up}</span>` : up < 0 ? `<span class="loss">▼${-up}</span>` : ''}</td><td><span class="teambar" style="background:${x.col}"></span>${x.name}</td><td class="num muted">${x.pts}</td><td class="num gain">${x.add ? '+' + x.add : ''}</td><td class="num"><b>${x.sum}</b></td></tr>`;
+    }).join('');
+}
+
+// Gerüst einmal aufbauen, danach nur geänderte Teile ersetzen – sonst bräche jede Aktualisierung den
+// laufenden Boxenfunk ab und die Listen sprängen nach oben
+function liveFrame(root, trk) {
+  root.innerHTML = `<div class="live-head"><div id="lv-title"></div><div class="live-chips" id="lv-chips"></div></div>
+    <div id="lv-wx"></div><div id="lv-note"></div>
+    <div class="live-top"><section class="card" id="lv-mapcard"><div id="lv-map"></div>
+        <p class="small muted">Orte aus den Mini-Sektor-Meldungen berechnet, nicht per GPS. Echte Positionen zeigt nach der Session die <a href="#/replay">Wiederholung</a>.</p></section>
+      <section class="card"><h2>Rennleitung</h2><div class="rc-list" id="lv-rc"></div></section>
+      <section class="card" id="lv-radiocard"><h2>Boxenfunk</h2><div class="radio-list" id="lv-radio"></div></section></div>
+    <div class="live-tabs" id="lv-tabs"></div><div class="card" id="lv-body"></div>`;
+  liveMap = null;
+  if (trk) { liveMap = createMap($('#lv-map'), trk); liveMap.track = trk; }
+  $('#lv-mapcard').classList.toggle('hidden', !trk);
+}
+
 function drawLive() {
   const root = $('#live-root');
   if (!root || !liveData) return;
   const { data: d, active, connected, staticBase } = liveData;
   const info = d.SessionInfo || {};
-  if (!info.Key) { root.innerHTML = `<h1>Live-Timing</h1><p class="muted">Noch keine Daten vom Live-Timing.</p>`; return; }
-  const type = info.Type;
-  const isRace = type === 'Race';
-  const isQuali = type === 'Qualifying';
+  if (!info.Key) { root._key = null; root.innerHTML = '<h1>Live-Timing</h1><p class="muted">Noch keine Daten vom Live-Timing.</p>'; return; }
+  const type = info.Type, isRace = type === 'Race', isQuali = type === 'Qualifying';
+  const key = `${info.Key}|${active}`;
+  if (root._key !== key) { root._key = key; liveCars = {}; trackLiveCars(d); liveFrame(root, active ? TRACKS[info.Meeting?.Circuit?.Key] : null); }
   const ts = TRACK[d.TrackStatus?.Status] || [d.TrackStatus?.Message || '–', 'var(--muted)'];
-  const st = d.SessionStatus?.Status;
-  const w = d.WeatherData || {};
-  const drivers = d.DriverList || {};
-  const rows = liveTab === 'timing' ? timingRows(d, isRace, isQuali) : '';
+  const st = d.SessionStatus?.Status, drivers = d.DriverList || {}, name = SESSION_DE[info.Name] || info.Name || '';
+  const utc = s => +new Date(s + (/Z$/.test(s) ? '' : 'Z'));
 
-  const rcm = [...(d.RaceControlMessages || [])].reverse().map(m => {
-    const fc = { GREEN: 'var(--f-green)', YELLOW: 'var(--f-yellow)', 'DOUBLE YELLOW': 'var(--f-yellow)', RED: 'var(--f-red)', BLUE: 'var(--f-blue)', CHEQUERED: 'var(--f-white)', CLEAR: 'var(--f-green)' }[m.Flag] || 'var(--muted)';
-    return `<div><span class="muted small">${m.Lap ? 'R' + m.Lap + ' · ' : ''}${new Date(m.Utc + (m.Utc.endsWith('Z') ? '' : 'Z')).toLocaleTimeString('de-DE')}</span><br>
-      <span class="rc-flag" style="color:${fc}">${esc(m.Flag || m.Category || '')}</span> ${esc(m.Message)}</div>`;
-  }).join('');
-
-  const radio = staticBase ? [...(d.TeamRadio || [])].reverse().slice(0, 15).map(r => {
+  setHtml($('#lv-title'), `<div class="kicker">${active ? '<span class="live-dot"></span>Live' : 'Letzte Session'} · ${esc(info.Meeting?.Name || '')}</div><h1>${esc(name)}</h1>
+    <div class="muted small">${esc(info.Meeting?.Circuit?.ShortName || '')} · ${esc(SESSION_STATUS[st] || st || '')}${connected ? '' : ' · <span style="color:var(--bad)">Verbindung zum F1-Server getrennt</span>'}</div>`);
+  setHtml($('#lv-chips'), `<div class="chip" style="border-color:${ts[1]};color:${ts[1]}">⚑ ${esc(ts[0])}</div>
+    ${d.LapCount ? `<div class="chip">Runde <b>${esc(d.LapCount.CurrentLap)}</b> / ${esc(d.LapCount.TotalLaps)}</div>` : ''}
+    ${d.ExtrapolatedClock ? '<div class="chip">⏱ <b id="live-clock"></b></div>' : ''}
+    ${active ? `<div class="chip" title="Hält die Daten zurück, bis dein Fernsehbild so weit ist">TV-Verzögerung <button data-delay="-5" aria-label="5 Sekunden weniger">−</button><b id="live-delay">${liveDelay} s</b><button data-delay="5" aria-label="5 Sekunden mehr">+</button></div>` : ''}`);
+  tickClock();
+  setHtml($('#lv-wx'), weatherStrip(d.WeatherData || {}));
+  setHtml($('#lv-note'), active ? '' : `<p class="note">Gerade läuft keine Session. Angezeigt wird der letzte Stand von ${esc(info.Meeting?.Name || '')} – ${esc(name)}. <a href="#/replay/${esc(info.Key)}">Als Wiederholung mit Karte ansehen →</a></p>`);
+  if (liveMap) {
+    const msgs = (d.RaceControlMessages || []).map(m => ({ t: utc(m.Utc), flag: m.Flag, scope: m.Scope, sector: m.Sector, message: m.Message }));
+    const code = { 2: 'yellow', 4: 'sc', 5: 'red', 6: 'vsc', 7: 'vsc' }[d.TrackStatus?.Status] || 'green', sectors = trackStates(msgs).at(-1).sectors;
+    // Gelb gilt meist nur in einzelnen Sektoren – dann nur diese färben
+    liveMap.flags(code === 'yellow' && sectors.length && liveMap.track.s.length ? 'green' : code, code === 'green' ? [] : sectors);
+  }
+  setHtml($('#lv-rc'), [...(d.RaceControlMessages || [])].reverse().map(m => `<div><span class="muted small">${m.Lap ? 'R' + esc(m.Lap) + ' · ' : ''}${new Date(utc(m.Utc)).toLocaleTimeString('de-DE')}</span><br>
+      <span class="rc-flag" style="color:${FLAG_COL[m.Flag] || 'var(--muted)'}">${esc(m.Flag || m.Category || '')}</span> ${esc(m.Message)}</div>`).join('') || '<span class="muted">Keine Meldungen.</span>');
+  // Neue Funksprüche oben einfügen, vorhandene nicht anfassen – so läuft ein Clip weiter
+  const box = $('#lv-radio'), radio = staticBase ? (d.TeamRadio || []).slice(-20) : [];
+  $('#lv-radiocard').classList.toggle('hidden', !radio.length);
+  for (const r of radio) {
+    if ([...box.children].some(x => x.dataset.p === r.Path)) continue;
     const drv = drivers[r.RacingNumber] || {};
-    return `<div class="radio"><span class="teambar" style="background:#${esc(drv.TeamColour || '888')}"></span><b>${esc(drv.Tla || r.RacingNumber)}</b>
-      <span class="muted small">${new Date(r.Utc).toLocaleTimeString('de-DE')}</span>
-      <audio controls preload="none" src="${esc(staticBase + r.Path)}"></audio></div>`;
-  }).join('') : '';
+    box.insertAdjacentHTML('afterbegin', `<div class="radio" data-p="${esc(r.Path)}"><span class="teambar" style="background:#${esc(drv.TeamColour || '888')}"></span><b>${esc(drv.Tla || r.RacingNumber)}</b>
+      <span class="muted small">${new Date(r.Utc).toLocaleTimeString('de-DE')}</span><audio controls preload="none" src="${esc(staticBase + r.Path)}"></audio></div>`);
+    while (box.children.length > 20) box.lastElementChild.remove();
+  }
 
-  const lap = d.LapCount ? `Runde <b>${d.LapCount.CurrentLap}</b> / ${d.LapCount.TotalLaps}` : '';
-  root.innerHTML = `
-    <div class="live-head">
-      <div>
-        <div class="kicker">${active ? '<span class="live-dot"></span>Live' : 'Letzte Session'} · ${esc(info.Meeting?.Name || '')}</div>
-        <h1>${esc(SESSION_DE[info.Name] || info.Name || '')}</h1>
-        <div class="muted small">${esc(info.Meeting?.Circuit?.ShortName || '')} · ${esc(SESSION_STATUS[st] || st || '')}${connected ? '' : ' · <span style="color:var(--bad)">Verbindung zum F1-Server getrennt</span>'}</div>
-      </div>
-      <div class="live-chips">
-        <div class="chip" style="border-color:${ts[1]};color:${ts[1]}">⚑ ${esc(ts[0])}</div>
-        ${lap ? `<div class="chip">${lap}</div>` : ''}
-        ${d.ExtrapolatedClock ? `<div class="chip">⏱ <b id="live-clock">${remaining()}</b></div>` : ''}
-      </div>
-    </div>
-    ${weatherStrip(w)}
-    ${active ? '' : `<p class="note">Gerade läuft keine Session. Angezeigt wird der letzte Stand von ${esc(info.Meeting?.Name || '')} – ${esc(SESSION_DE[info.Name] || info.Name || '')}. Sobald die nächste Session startet, erscheint in der Seitenleiste „Live“.</p>`}
-    <div class="live-tabs">
-      <button data-tab="timing" class="${liveTab === 'timing' ? 'active' : ''}">Zeiten</button>
-      <button data-tab="stints" class="${liveTab === 'stints' ? 'active' : ''}">Stints</button>
-    </div>
-    ${liveTab === 'stints' ? `
-    <div class="card table-wrap"><table class="tower"><thead><tr>
+  const kind = active && POINTS[info.Name] ? info.Name : null;
+  if (liveTab === 'wm' && !kind) liveTab = 'timing';
+  setHtml($('#lv-tabs'), [['timing', 'Zeiten'], ['stints', 'Reifen & Stopps'], ...(kind ? [['wm', 'WM-Stand live']] : [])]
+    .map(([k, l]) => `<button data-tab="${k}" class="${liveTab === k ? 'active' : ''}">${l}</button>`).join(''));
+  const body = $('#lv-body');
+  if (body._tab !== liveTab + isRace) {
+    body._tab = liveTab + isRace;
+    body.innerHTML = liveTab === 'wm' ? `<div class="table-wrap"><table><thead><tr><th>Pos</th><th></th><th>Fahrer</th><th class="num">Vorher</th><th class="num">Jetzt</th><th class="num">Punkte</th></tr></thead><tbody></tbody></table></div>
+      <p class="small muted">So stünde die WM, wenn das Rennen in diesem Moment endete.</p>`
+    : liveTab === 'stints' ? `<div class="table-wrap"><table class="tower"><thead><tr>
         <th>Pos</th><th>Fahrer</th><th class="num">Stints</th><th class="num">Stopps</th>
         <th class="nowrap">Boxengasse <span class="muted small">(Durchfahrt)</span></th>
         <th>Reifenverlauf <span class="muted small">(gefahrene Runden)</span></th>
-      </tr></thead><tbody>${stintRows(d)}</tbody></table>
+      </tr></thead><tbody></tbody></table></div>
       <div class="stint-legend small muted">
         ${Object.entries(COMPOUND_DE).map(([k, l]) => `<span><span class="tyre t-${k}">${TYRE_LETTER[k]}</span>${l}</span>`).join('')}
-        <span>Schraffiert = gebraucht aufgezogen · Umrandet = aktueller Reifen</span>
-      </div></div>` : `
-    <div class="card table-wrap"><table class="tower"><thead><tr>
+        <span>Schraffiert = gebraucht aufgezogen · Umrandet = aktueller Reifen</span></div>`
+    : `<div class="table-wrap"><table class="tower"><thead><tr>
         <th>Pos</th><th>Fahrer</th>
         <th class="num">${isRace ? 'Abstand' : 'Beste'}</th><th class="num">${isRace ? 'Intervall' : 'Rückstand'}</th>
         <th class="num">Letzte</th>${isRace ? '<th class="num">Beste</th>' : ''}
         <th class="ms-h">Mini-Sektoren</th>
         <th class="hide-md">S1</th><th class="hide-md">S2</th><th class="hide-md">S3</th>
         <th>Reifen</th><th class="num">${isRace ? 'Stopps' : 'Runden'}</th>
-      </tr></thead><tbody>${rows}</tbody></table>
-      <p class="small muted" style="margin:8px 0 0"><span class="purple">Lila</span> = schnellste Zeit aller Fahrer, <span class="green">Grün</span> = persönliche Bestzeit. Daten: offizielles F1-Live-Timing.</p></div>`}
-    <div class="grid live-side">
-      <div class="card"><h2>Rennleitung</h2><div class="rc-list">${rcm || '<span class="muted">Keine Meldungen.</span>'}</div></div>
-      ${radio ? `<div class="card"><h2>Boxenfunk</h2><div class="radio-list">${radio}</div></div>` : ''}
-    </div>`;
+      </tr></thead><tbody></tbody></table></div>
+      <p class="small muted" style="margin:8px 0 0"><span class="purple">Lila</span> = schnellste Zeit aller Fahrer, <span class="green">Grün</span> = persönliche Bestzeit. Daten: offizielles F1-Live-Timing.</p>`;
+  }
+  setHtml($('tbody', body), liveTab === 'wm' ? wmRows(d, kind) : liveTab === 'stints' ? stintRows(d) : timingRows(d, isRace, isQuali));
 }
 
 // ---------------------------------------------------------------- News

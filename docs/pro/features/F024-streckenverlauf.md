@@ -2,6 +2,9 @@
 
 Status: test-im-browser · Gewünscht 2026-10-11 · Hängt ab von: F014 (`trackMap()`), OpenF1 frei
 
+> Seit 2026-12-28 kommt die Form aus `tracks.js` statt aus einer OpenF1-Runde: sofort da und auch während
+> einer Session. Kriterien 1, 2, 3 und 5 sind damit überholt; ohne Eintrag in `tracks.js` erscheint die Umgebungskarte.
+
 ## Ziel
 
 Beim Öffnen einer Strecke die Streckenform sehen statt eines Luftbild-Ausschnitts der Gegend.
