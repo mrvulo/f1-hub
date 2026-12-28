@@ -9,7 +9,7 @@ Kalender, Ergebnisse, WM-Stände, Fahrer, Teams, Strecken. Der Browser fragt dir
 - WM-Stände nur mit Saison: `/drivers/X/driverstandings` ohne Jahr antwortet `400`.
 - Höchstens 100 Zeilen je Antwort, Seiten über `offset`.
 - Rund 500 Anfragen pro Stunde. Gedrosselte Antworten kommen **ohne CORS-Header** und erscheinen im Browser als Netzwerkfehler, nicht als `429`. Der Client stellt Anfragen deshalb in eine Warteschlange (`ergQ`, 320 ms Abstand).
-- Antwortet vereinzelt mit `403` (N100 im Dezember 2026, unsichtbarer Testbrowser immer). Die App zeigt dann den letzten bekannten Stand (`Cache.stale`).
+- Antwortet vereinzelt mit `403` (N100 im Dezember 2026) und immer, wenn die Seite als Datei geöffnet ist (R-15). Die App zeigt dann den letzten bekannten Stand (`Cache.stale`).
 - Rennergebnisse kommen oft erst Stunden nach dem Rennen; bis dahin springt OpenF1 ein (R-01).
 - **WM-Stand und Rennergebnisse laufen an Sprint-Wochenenden auseinander.** Die Stände enthalten die Sprintpunkte schon und melden „nach Runde 17", während `/17/results` noch leer ist (gemessen 2026-10-11, Singapur). Saisonfortschritt und „letzter Sieger" deshalb aus den Rennergebnissen ableiten, nie aus der Runde des WM-Stands.
 

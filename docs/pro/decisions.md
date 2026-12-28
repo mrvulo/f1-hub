@@ -49,3 +49,4 @@ Format: Datum · Entscheidung · Quelle (Zitat / Commit / assumed) · Feature
 - 2026-12-28 · assumed · Server schickt Änderungen per Server-Sent Events alle 250 ms statt Abfrage alle 2 s · F046
 - 2026-12-28 · assumed · Januar und Februar startet die App mit der Vorsaison und zeigt den Countdown zum Auftakt; die Saisonwahl gilt nur je Besuch · F035
 - 2026-12-28 · assumed · Icon: rotes Feld, „F1" als eigene Flächen, Streckenlinie von Spa im Hintergrund – kein offizielles Logo · F008
+- 2026-12-28 · assumed · Desktop-Verknüpfung öffnet den N100 statt der Datei, weil Jolpica Dateiaufrufe abweist · F008 · R-15

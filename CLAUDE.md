@@ -3,7 +3,7 @@
 Inoffizielle Formel-1-Web-App: statisches HTML/CSS/JS ohne Build-Schritt, dazu ein kleiner
 Heimserver auf dem N100 für Live-Timing und News. Alles kostenlos (I-01). Läuft an drei Orten:
 GitHub Pages ([mrvulo.github.io/f1-hub](https://mrvulo.github.io/f1-hub/), ohne Live und News),
-im Heimnetz unter `http://192.168.178.72:8790` und als Desktop-Verknüpfung „F1 Hub".
+im Heimnetz unter `http://192.168.178.72:8790` dorthin zeigt auch die Desktop-Verknüpfung „F1 Hub" (nicht auf die Datei, R-15).
 
 Der Nutzer schreibt Deutsch; antworte auf Deutsch, kurz. App-Oberfläche und Code-Kommentare
 Deutsch, Discord-Texte Englisch (I-10), Commit-Messages Englisch.

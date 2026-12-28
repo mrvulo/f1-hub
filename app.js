@@ -344,6 +344,8 @@ function clearTimers() {
 function loading(text = 'Lade Daten …') { return `<div class="loading">${esc(text)}</div>`; }
 function errorBox(err) {
   const live = err?.status === 401;
+  // Direkt als Datei geöffnet weist Jolpica den Browser ab (Herkunft „null")
+  if (location.protocol === 'file:') return '<div class="note">Als Datei geöffnet bekommt die App keine Daten. Öffne sie über <a href="http://192.168.178.72:8790/">den N100</a> oder <a href="https://mrvulo.github.io/f1-hub/">die Online-Fassung</a>.</div>';
   const msg = err?.status === 429 ? 'Die freie Datenquelle ist gerade ausgelastet. Bitte in einer Minute noch einmal versuchen.' : live
     ? 'OpenF1 ist gerade nicht frei abrufbar. Meist läuft eine Session live, dann gibt es die Daten nur für zahlende Nutzer. Nach Session-Ende ist alles wieder kostenlos verfügbar.'
     : `Daten konnten nicht geladen werden (${esc(err?.message || err)}). Internetverbindung prüfen oder später erneut versuchen.`;
