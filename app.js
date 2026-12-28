@@ -27,6 +27,8 @@ const Cache = {
     } catch {}
     return null;
   },
+  // Letzter bekannter Stand, auch abgelaufen – für den Fall, dass die Quelle gerade nicht antwortet
+  stale(k) { try { return JSON.parse(localStorage.getItem('f1c:' + k))?.d || null; } catch { return null; } },
   // ttl 0 = gar nicht merken, MEM = nur im Arbeitsspeicher
   set(k, d, ttl) {
     if (!ttl) return;
@@ -39,9 +41,9 @@ const Cache = {
     try { localStorage.setItem('f1c:' + k, s); }
     catch { this.clear(() => true); try { localStorage.setItem('f1c:' + k, s); } catch {} }
   },
-  // Beim Start: Abgelaufenes und Altlasten über 100 KB löschen, damit sich nichts ansammelt
+  // Beim Start: seit zwei Wochen Abgelaufenes und Altlasten über 100 KB löschen, damit sich nichts ansammelt
   tidy() {
-    this.clear(k => { try { const v = localStorage.getItem('f1c:' + k); return v.length > 100e3 || JSON.parse(v).e < Date.now(); } catch { return true; } });
+    this.clear(k => { try { const v = localStorage.getItem('f1c:' + k); return v.length > 100e3 || JSON.parse(v).e < Date.now() - 14 * DAY; } catch { return true; } });
   },
   clear(pred) {
     try {
@@ -110,7 +112,7 @@ async function getJSON(url, ttl, queue) {
       Cache.set(url, d, ttl);
       return d;
     }
-  }).finally(() => inflight.delete(url));
+  }).catch(err => { const old = Cache.stale(url); if (old) return old; throw err; }).finally(() => inflight.delete(url));
   inflight.set(url, p);
   return p;
 }
