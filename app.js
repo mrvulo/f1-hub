@@ -271,6 +271,22 @@ function rememberPeople(list) {
 async function loadPeople() {
   try { rememberPeople(await of1('/drivers?session_key=latest', DAY)); } catch {}
 }
+// Freigestelltes Porträt in groß (432 px); null, wenn es für die Saison keins gibt
+function photo(driver) {
+  const url = of1People[driver.code]?.headshot;
+  return url && +state.season >= NOW_YEAR - 1 ? url.replace('/1col/', '/4col/') : null;
+}
+// Fahrerkarte im Plakatformat: Startseite und Fahrerliste
+function poster(d, { big = false, sub = '' } = {}) {
+  const team = d.Constructors.at(-1), col = teamColor(team?.constructorId), img = photo(d.Driver);
+  return `<div class="poster${big ? ' big' : ''}" style="--c:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
+    <span class="p-num">${esc(d.Driver.permanentNumber || '')}</span>
+    ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
+    <div class="p-pos">${esc(d.positionText)}</div>
+    <div class="p-text"><div class="p-team">${natFlag(d.Driver.nationality)} ${esc(team?.name || '')}</div>
+      <div class="p-first">${esc(d.Driver.givenName)}</div><div class="p-last">${esc(d.Driver.familyName)}</div>
+      <div class="p-pts"><b>${esc(d.points)}</b> Punkte · <b>${esc(d.wins)}</b> Siege${sub}</div></div></div>`;
+}
 function avatar(driver, color) {
   const p = of1People[driver.code];
   const ini = (driver.code || driver.familyName.slice(0, 3)).toUpperCase();
@@ -284,8 +300,8 @@ function avatar(driver, color) {
   return `<div class="avatar" style="background:${color};color:${fg}"><span>${esc(ini)}</span>${img}</div>`;
 }
 
-// ---------------------------------------------------------------- Gerüst: Thema und Seitenleiste
-// Thema und eingeklappte Leiste setzt schon das Skript im <head>, damit beim Laden nichts
+// ---------------------------------------------------------------- Gerüst: Thema und Navigation
+// Das Thema setzt schon das Skript im <head>, damit beim Laden nichts
 // aufblitzt. Hier nur Umschalten und Merken. localStorage kann gesperrt sein (privates Fenster).
 const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const remember = (key, value) => {
@@ -304,28 +320,24 @@ $('#theme').onclick = () => {
   // Teamfarben in Diagrammen wählt ink() beim Zeichnen – deshalb die Seite neu aufbauen
   render();
 };
-// Am breiten Bildschirm klappt der Knopf die Leiste ein, am schmalen öffnet er die Schublade
-$('#side-toggle').onclick = () => {
-  // Schublade oder nicht entscheidet das Stylesheet; hier nur nachsehen, statt die Grenze doppelt zu pflegen
-  if (isDrawer()) { document.body.classList.toggle('nav-open'); syncToggle(); return; }
-  remember('f1:collapsed', document.documentElement.classList.toggle('collapsed') ? '1' : null);
-  syncToggle();
-};
-const isDrawer = () => getComputedStyle($('#sidebar')).position === 'fixed';
-// aria-expanded sagt, ob die Leiste vollständig sichtbar ist: als Schublade offen, sonst nicht eingeklappt
-function syncToggle() {
-  const open = isDrawer() ? document.body.classList.contains('nav-open') : !document.documentElement.classList.contains('collapsed');
-  $('#side-toggle').setAttribute('aria-expanded', String(open));
-}
+// Am schmalen Bildschirm ist die Navigation eine Schublade; die Grenze steht nur im Stylesheet
+const isDrawer = () => getComputedStyle($('#nav')).position === 'fixed';
+function syncToggle() { $('#side-toggle').setAttribute('aria-expanded', String(document.body.classList.contains('nav-open'))); }
 function closeDrawer() { document.body.classList.remove('nav-open'); syncToggle(); }
+$('#side-toggle').onclick = () => { document.body.classList.toggle('nav-open'); syncToggle(); };
 $('#scrim').onclick = closeDrawer;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 // Auch ein Klick auf die schon offene Seite schließt – der löst kein hashchange und damit kein render() aus
 $('#nav').addEventListener('click', e => { if (e.target.closest('a')) closeDrawer(); });
-// Wird das Fenster breiter als die Schubladen-Grenze, darf kein nav-open zurückbleiben – es würde die
-// Schublade beim nächsten Verkleinern von selbst wieder öffnen
-addEventListener('resize', () => { if (!isDrawer() && document.body.classList.contains('nav-open')) closeDrawer(); else syncToggle(); });
+// Wird das Fenster breit, darf kein nav-open zurückbleiben – sonst öffnete sich die Schublade beim Verkleinern von selbst
+addEventListener('resize', () => { if (!isDrawer()) closeDrawer(); });
 syncToggle();
+// Zweite Zeile unter der Kopfleiste: die Seiten des offenen Bereichs
+function syncNav() {
+  const group = $(`#nav .nav-group a[data-r="${state.route}"]`)?.closest('.nav-group');
+  $$('#nav .nav-group').forEach(g => g.classList.toggle('active', g === group));
+  $('#subnav').innerHTML = group ? $$('a[data-r]', group).map(a => `<a href="${a.getAttribute('href')}" class="${a.dataset.r === state.route ? 'active' : ''}">${a.innerHTML}</a>`).join('') : '';
+}
 
 // ---------------------------------------------------------------- Zustand & Routing
 const state = {
@@ -359,9 +371,12 @@ async function render() {
   document.body.classList.toggle('wide', state.route === 'replay' || state.route === 'live');
   state.params = params;
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === state.route));
-  // Seitentitel in der Kopfleiste; die Schublade am Handy schließt nach der Wahl
-  $('#crumb').textContent = $(`#nav a[data-r="${state.route}"] span`)?.textContent || '';
+  syncNav();
+  document.title = `${$(`#nav a[data-r="${state.route}"] span`)?.textContent || 'Übersicht'} · F1 Hub`;
   document.body.classList.remove('nav-open');
+  document.body.dataset.page = state.route;
+  // Neue Seite beginnt oben; ein bloßes Auffrischen (Thema, News) lässt die Stelle stehen
+  if (render.page !== location.hash) { render.page = location.hash; scrollTo(0, 0); }
   clearTimers();
   const view = $('#view');
   const token = Symbol();
@@ -477,49 +492,42 @@ views.overview = async () => {
   const prov = (await provisionalResults(s)).at(-1);
   if (prov && (!last || +prov.round > +last.round)) last = prov;
   const run = Math.max(done.length, +last?.round || 0), over = races.length > 0 && !nextRace(races);
-  const lead = ds[0], team = cs[0], leadCol = lead ? teamColor(lead.Constructors.at(-1)?.constructorId) : 'var(--red)';
+  const lead = ds[0];
 
-  const hero = next ? `<section class="hero">
-      <div class="hero-main">
+  const loc = next?.Circuit.Location;
+  const hero = next ? `<section class="stage">
+      <div class="stage-track">${trackMini(next.Circuit.circuitId, 'track-hero')}</div>
+      <div class="stage-in">
         <div class="kicker">${ahead ? `Saisonauftakt ${esc(next.season)}` : `Runde ${next.round} von ${races.length} · ${+raceDate(next) <= Date.now() ? 'Läuft gerade' : 'Nächstes Rennen'}`}</div>
-        <h1>${countryFlag(next.Circuit.Location.country)} ${esc(next.raceName)}</h1>
-        <div class="muted">${esc(next.Circuit.circuitName)} · ${esc(next.Circuit.Location.locality)}</div>
-        <div id="cd-label" class="small muted" style="margin-top:14px"></div>
+        <h1>${esc(next.raceName.replace(/ Grand Prix$/, ''))}<small>${/ Grand Prix$/.test(next.raceName) ? 'Grand Prix' : ''}</small></h1>
+        <div class="stage-loc">${countryFlag(loc.country)} <a href="#/circuits/${esc(next.Circuit.circuitId)}">${esc(next.Circuit.circuitName)} · ${esc(loc.locality)}</a></div>
+        <div id="cd-label" class="stage-label"></div>
         <div class="countdown" id="countdown"></div>
       </div>
-      <a class="hero-track" href="#/circuits/${esc(next.Circuit.circuitId)}" title="Strecke und Siegerliste">${trackMini(next.Circuit.circuitId, 'track-hero')}</a>
-      <div><h3>Zeitplan <span class="muted small">(deine Ortszeit)</span></h3>
-        <ul class="sessions" id="sessions">${sessionsOf(next).map(x => `<li data-start="${+x.start}" data-end="${+x.end}"><span>${x.name}</span><span>${fmtDT.format(x.start)}</span></li>`).join('')}</ul></div>
-    </section>` : over ? '' : `<section class="hero"><div><h1>Saison ${esc(s)}</h1><p class="muted">Noch keine Rennen gefahren.</p></div></section>`;
+      <ul class="sessions" id="sessions">${sessionsOf(next).map(x => `<li data-start="${+x.start}" data-end="${+x.end}"><span>${x.name}</span><span>${fmtDT.format(x.start)}</span></li>`).join('')}</ul>
+    </section>` : `<section class="stage"><div class="stage-in"><div class="kicker">Formel 1</div><h1>Saison ${esc(s)}</h1>${over ? '' : '<p class="muted">Noch keine Rennen gefahren.</p>'}</div></section>`;
 
-  const tile = (label, value, sub, col, click = '') => `<div class="card tile ${click ? 'click' : ''}" style="--c:${col}" ${click ? `onclick="${click}"` : ''}><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
   const w = last?.Results?.[0];
-  const tiles = lead ? `<div class="tiles">
-      ${tile(over ? 'Weltmeister' : 'WM-Führung', esc(lead.Driver.familyName), `${esc(lead.points)} Punkte · ${esc(lead.wins)} Siege${ds[1] ? ` · ${+lead.points - +ds[1].points} vor ${esc(ds[1].Driver.familyName)}` : ''}`, leadCol, `showDriver('${esc(lead.Driver.driverId)}')`)}
-      ${team ? tile(over ? 'Team-Weltmeister' : 'Team-Führung', esc(team.Constructor.name), `${esc(team.points)} Punkte · ${esc(team.wins)} Siege`, teamColor(team.Constructor.constructorId), `showTeam('${esc(team.Constructor.constructorId)}')`) : ''}
-      ${w ? tile('Letzter Sieger', esc(w.Driver.familyName), esc(last.raceName), teamColor(w.Constructor.constructorId), `location.hash='#/results/${last.round}'`) : ''}
-      ${tile('Saison ' + esc(s), `${run} / ${races.length}`, `<i class="bar"><i style="width:${races.length ? run / races.length * 100 : 0}%;background:var(--red)"></i></i>`, 'var(--red)')}
-    </div>` : '';
+  const head = (title, href, more) => `<div class="sec-head"><h2>${title}</h2>${href ? `<a href="${href}">${more} →</a>` : ''}</div>`;
+  const top3 = lead ? `${head(over ? `Die Besten der Saison ${esc(s)}` : 'Die Spitze der WM', '#/drivers', 'Alle Fahrer')}
+    <div class="posters trio">${ds.slice(0, 3).map((d, i) => poster(d, { big: true, sub: i ? ` · <span class="p-gap">−${+lead.points - +d.points}</span>` : over ? ' · Weltmeister' : '' })).join('')}</div>` : '';
 
-  const podium = w ? `<div class="card"><h2>${countryFlag(last.Circuit.Location.country)} ${esc(last.raceName)}${last.provisional ? ' <span class="badge">vorläufig</span>' : ''}</h2>
-    <div class="podium">${[1, 0, 2].map(i => {
-      const r = last.Results[i]; if (!r) return '<div></div>';
-      return `<div class="step p${i + 1}" style="cursor:pointer" onclick="showDriver('${esc(r.Driver.driverId)}')">
-        ${avatar(r.Driver, teamColor(r.Constructor.constructorId))}<div class="pos">P${i + 1}</div>
-        <div>${driverName(r.Driver)}</div><div class="small muted">${esc(r.Constructor.name)}</div>
-        <div class="small">${esc(r.Time?.time || r.status)}</div></div>`;
-    }).join('')}</div>
-    <div class="toolbar" style="margin:14px 0 0">${+s >= 2023 ? `<a class="btn primary" href="#/replay/${esc(last.date)}">▶ Rennen auf der Karte ansehen</a>` : ''}<a class="btn" href="#/results/${last.round}">Ergebnis</a></div></div>` : '';
+  const podium = w ? `<div class="card lastrace">
+      <div class="lr-head"><div><div class="kicker">${last.provisional ? 'Vorläufiges Ergebnis' : 'Letztes Rennen'}</div><h2>${esc(last.raceName)}</h2></div>
+        <div class="lr-btn">${+s >= 2023 ? `<a class="btn primary" href="#/replay/${esc(last.date)}">▶ Ganzes Rennen</a>` : ''}<a class="btn" href="#/results/${last.round}">Ergebnis</a></div></div>
+      <div id="home-map" class="home-map">${trackMini(last.Circuit.circuitId, 'track-hero')}</div>
+      <div class="lr-pod">${last.Results.slice(0, 3).map((r, i) => `<div onclick="showDriver('${esc(r.Driver.driverId)}')" style="--c:${teamColor(r.Constructor.constructorId)}"><b>${i + 1}</b><span>${esc(r.Driver.familyName)}</span><em>${esc(r.Time?.time || r.status)}</em></div>`).join('')}</div></div>` : '';
+  views.overview.last = w && +s >= 2023 ? last : null;
 
-  const mini = (title, list, href, row) => `<div class="card"><h2>${title}</h2><table class="mini">${list.map(row).join('')}</table><p style="margin:10px 0 0"><a href="${href}">Alle ansehen →</a></p></div>`;
-  const line = (pos, name, pts, max, col, click) => `<tr class="click" onclick="${click}"><td class="pos">${esc(pos)}</td><td><span class="teambar" style="background:${col}"></span>${name}</td>
-      <td style="width:30%"><div class="bar"><i style="width:${(+pts / (max || 1)) * 100}%;background:${col}"></i></div></td><td class="num"><b>${esc(pts)}</b></td></tr>`;
-  return `${hero}${tiles}<div class="home section">
-    <div class="grid">${podium}<div id="home-news"></div></div>
-    ${ds.length ? mini('Fahrer-WM', ds.slice(0, 10), '#/standings', d => line(d.positionText, driverName(d.Driver), d.points, +ds[0].points, teamColor(d.Constructors.at(-1)?.constructorId), `showDriver('${esc(d.Driver.driverId)}')`)) : ''}
-    ${cs.length ? mini('Team-WM', cs.slice(0, 11), '#/teamstandings', c => line(c.positionText, esc(c.Constructor.name), c.points, +cs[0].points, teamColor(c.Constructor.constructorId), `showTeam('${esc(c.Constructor.constructorId)}')`)) : ''}</div>`;
+  const line = (pos, name, pts, max, col, click) => `<div class="rank" style="--c:${col};--w:${(+pts / (max || 1)) * 100}%" onclick="${click}"><b>${esc(pos)}</b><span>${name}</span><em>${esc(pts)}</em></div>`;
+  const tables = ds.length ? `<div class="ranks">
+      <div>${head('Fahrer-WM', '#/standings', 'Alle')}${ds.slice(0, 10).map(d => line(d.positionText, driverName(d.Driver), d.points, +ds[0].points, teamColor(d.Constructors.at(-1)?.constructorId), `showDriver('${esc(d.Driver.driverId)}')`)).join('')}</div>
+      ${cs.length ? `<div>${head('Team-WM', '#/teamstandings', 'Alle')}${cs.slice(0, 10).map(c => line(c.positionText, `<b>${esc(c.Constructor.name)}</b>`, c.points, +cs[0].points, teamColor(c.Constructor.constructorId), `showTeam('${esc(c.Constructor.constructorId)}')`)).join('')}</div>` : ''}</div>` : '';
+  const progress = races.length ? `<div class="season-bar" title="${run} von ${races.length} Rennen gefahren">${races.map((r, i) => `<i class="${i < run ? 'on' : ''}"></i>`).join('')}<span>${run} / ${races.length} Rennen</span></div>` : '';
+  return `${hero}${progress}${top3}<div class="duo">${podium}<div id="home-news"></div></div>${tables}`;
 };
 views.overview.after = () => {
+  if (views.overview.last) homeMap(views.overview.last);
   const list = $('#sessions');
   if (!list) return;
   const tick = () => {
@@ -823,16 +831,8 @@ views.drivers = async () => {
   const s = state.season;
   const ds = await driverStandings(s);
   if (!ds.length) return `<h1>Fahrer ${esc(s)}</h1><p class="muted">Noch keine Daten.</p>`;
-  const cards = ds.map(d => {
-    const team = d.Constructors.at(-1);
-    const col = of1People[d.Driver.code]?.colour && +s >= NOW_YEAR - 1 ? of1People[d.Driver.code].colour : teamColor(team?.constructorId);
-    return `<div class="card click drv-card" style="--c:${col}" onclick="showDriver('${esc(d.Driver.driverId)}')">
-      <div class="num-bg">${esc(d.Driver.permanentNumber || '')}</div>${avatar(d.Driver, col)}
-      <div class="info"><div class="small muted">${natFlag(d.Driver.nationality)} ${esc(team?.name || '')}${d.Driver.dateOfBirth && +s >= NOW_YEAR - 1 ? ` · ${age(d.Driver.dateOfBirth)} J.` : ''}</div>
-        <div class="nm">${driverName(d.Driver)}</div>
-        <div class="kv"><span><b>P${esc(d.positionText)}</b> WM</span><span><b>${esc(d.points)}</b> Punkte</span><span><b>${esc(d.wins)}</b> Siege</span></div></div></div>`;
-  }).join('');
-  return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Klick für Karriere-Statistiken</p><div class="grid g3">${cards}</div>`;
+  const cards = ds.map(d => poster(d)).join('');
+  return `<h1>Fahrer ${esc(s)}</h1><p class="sub">Klick für Karriere-Statistiken</p><div class="posters">${cards}</div>`;
 };
 
 views.teams = async () => {
@@ -842,13 +842,14 @@ views.teams = async () => {
   const cards = cs.map(c => {
     const id = c.Constructor.constructorId, col = teamColor(id);
     const drivers = ds.filter(d => d.Constructors.some(x => x.constructorId === id));
-    return `<div class="card click" style="border-top:4px solid ${col}" onclick="showTeam('${esc(id)}')">
-      <div class="small muted">${natFlag(c.Constructor.nationality)} ${esc(c.Constructor.nationality)}</div>
-      <h2 style="margin:2px 0 6px">${esc(c.Constructor.name)}</h2>
-      <div>P${esc(c.positionText)} · <b>${esc(c.points)}</b> Punkte · ${esc(c.wins)} Siege</div>
-      <div class="winner">${drivers.map(d => `${natFlag(d.Driver.nationality)} ${driverName(d.Driver)} <span class="muted small">${esc(d.points)} Pkt</span>`).join('<br>')}</div></div>`;
+    return `<div class="team-card" style="--c:${col}" onclick="showTeam('${esc(id)}')">
+      <div class="p-pos">${esc(c.positionText)}</div>
+      <div class="t-photos">${drivers.slice(0, 2).map(d => photo(d.Driver)).filter(Boolean).map(u => `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()">`).join('')}</div>
+      <div class="p-text"><div class="p-team">${natFlag(c.Constructor.nationality)} ${esc(c.Constructor.nationality)}</div><div class="p-last">${esc(c.Constructor.name)}</div>
+        <div class="p-pts"><b>${esc(c.points)}</b> Punkte · <b>${esc(c.wins)}</b> Siege</div>
+        <div class="small muted">${drivers.map(d => `${esc(d.Driver.familyName)} ${esc(d.points)}`).join(' · ')}</div></div></div>`;
   }).join('');
-  return `<h1>Teams ${esc(s)}</h1><p class="sub">Klick für Team-Historie</p><div class="grid g3">${cards}</div>`;
+  return `<h1>Teams ${esc(s)}</h1><p class="sub">Klick für Team-Historie</p><div class="teams">${cards}</div>`;
 };
 
 const total = md => +md.total;

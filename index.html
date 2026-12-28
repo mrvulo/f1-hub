@@ -4,25 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>F1 Hub</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon.svg?v=a033a737" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#0a0e1a">
+<meta name="theme-color" content="#0b0b0e">
 <script>
-  // Thema und eingeklappte Leiste vor dem ersten Zeichnen setzen – sonst blitzt beim Laden
+  // Thema vor dem ersten Zeichnen setzen – sonst blitzt beim Laden
   // kurz das falsche Thema auf. localStorage kann gesperrt sein (privates Fenster).
   (function () {
-    var t = null, c = null;
-    try { t = localStorage.getItem('f1:theme'); c = localStorage.getItem('f1:collapsed'); } catch (e) {}
+    var t = null;
+    try { t = localStorage.getItem('f1:theme'); } catch (e) {}
     var d = document.documentElement;
     d.dataset.theme = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-    if (c === '1') d.classList.add('collapsed');
   })();
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="live.css">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:ital,wght@0,600;0,700;1,700;1,800;1,900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=e88d55bc">
+<link rel="stylesheet" href="live.css?v=dfd6c5e1">
 </head>
 <body>
 <!-- Symbole: Lucide (lucide.dev), ISC-Lizenz, eingebettet statt nachgeladen -->
@@ -38,7 +37,7 @@
   <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" /> <path d="M15 5.764v15" /> <path d="M9 3.236v15" /></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol>
   <symbol id="i-newspaper" viewBox="0 0 24 24"><path d="M15 18h-5" /> <path d="M18 14h-8" /> <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2" /> <rect width="8" height="4" x="10" y="6" rx="1" /></symbol>
-  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" /></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></symbol>
   <symbol id="i-radio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478" /> <path d="M19.075 4.933a10 10 0 0 1 0 14.134" /> <path d="M4.925 19.067a10 10 0 0 1 0-14.134" /> <path d="M7.753 16.239a6 6 0 0 1 0-8.478" /> <circle cx="12" cy="12" r="2" /></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m10 8 6 4-6 4z" /></symbol>
   <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
@@ -49,51 +48,48 @@
   <symbol id="i-user-round" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5" /> <path d="M20 21a8 8 0 0 0-16 0" /></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol>
 </svg>
-<aside class="sidebar" id="sidebar">
-  <a class="brand" href="#/overview"><img src="icon.svg" alt="" width="34" height="34"><span class="brand-text">F1 HUB</span></a>
+<header class="top" id="top">
+  <button class="icon-btn" id="side-toggle" title="Menü" aria-label="Menü öffnen oder schließen" aria-controls="nav"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+  <a class="brand" href="#/overview"><img src="icon.svg?v=a033a737" alt="" width="36" height="36"><span class="brand-text">F1 <i>HUB</i></span></a>
   <nav id="nav" aria-label="Bereiche">
-    <div class="nav-group">
-      <div class="nav-label">Allgemein</div>
+    <div class="nav-main">
       <a href="#/overview" data-r="overview" title="Übersicht"><svg class="ic" aria-hidden="true"><use href="#i-house"/></svg><span>Übersicht</span></a>
       <a href="#/live" data-r="live" id="nav-live" class="nav-live hidden" title="Live"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg><span>Live</span><i class="live-dot"></i></a>
       <a href="#/replay" data-r="replay" title="Wiederholung"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span>Wiederholung</span></a>
       <a href="#/news" data-r="news" title="News" id="nav-news"><svg class="ic" aria-hidden="true"><use href="#i-newspaper"/></svg><span>News</span></a>
-      <a href="#/calendar" data-r="calendar" title="Kalender"><svg class="ic" aria-hidden="true"><use href="#i-calendar-days"/></svg><span>Kalender</span></a>
-      <a href="#/results" data-r="results" title="Ergebnisse"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg><span>Ergebnisse</span></a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Wertung</div>
+      <a class="nav-label" href="#/calendar">Saison</a>
+      <a href="#/calendar" data-r="calendar" title="Kalender"><svg class="ic" aria-hidden="true"><use href="#i-calendar-days"/></svg><span>Kalender</span></a>
+      <a href="#/results" data-r="results" title="Ergebnisse"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg><span>Ergebnisse</span></a>
       <a href="#/standings" data-r="standings" title="Fahrer-WM"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg><span>Fahrer-WM</span></a>
       <a href="#/teamstandings" data-r="teamstandings" title="Team-WM"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span>Team-WM</span></a>
       <a href="#/champions" data-r="champions" title="Weltmeister"><svg class="ic" aria-hidden="true"><use href="#i-crown"/></svg><span>Weltmeister</span></a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Fahrer &amp; Teams</div>
+      <a class="nav-label" href="#/drivers">Fahrer &amp; Teams</a>
       <a href="#/drivers" data-r="drivers" title="Fahrer"><svg class="ic" aria-hidden="true"><use href="#i-user-round"/></svg><span>Fahrer</span></a>
       <a href="#/teams" data-r="teams" title="Teams"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>Teams</span></a>
       <a href="#/duel" data-r="duel" title="Duelle"><svg class="ic" aria-hidden="true"><use href="#i-swords"/></svg><span>Duelle</span></a>
       <a href="#/compare" data-r="compare" title="Vergleich"><svg class="ic" aria-hidden="true"><use href="#i-git-compare"/></svg><span>Vergleich</span></a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Analyse</div>
+      <a class="nav-label" href="#/analysis">Analyse</a>
       <a href="#/analysis" data-r="analysis" title="Analyse"><svg class="ic" aria-hidden="true"><use href="#i-chart-line"/></svg><span>Analyse</span></a>
       <a href="#/telemetry" data-r="telemetry" title="Telemetrie"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg><span>Telemetrie</span></a>
       <a href="#/stats" data-r="stats" title="Statistik"><svg class="ic" aria-hidden="true"><use href="#i-chart-column"/></svg><span>Statistik</span></a>
       <a href="#/circuits" data-r="circuits" title="Strecken"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg><span>Strecken</span></a>
     </div>
   </nav>
-</aside>
+  <div class="controls">
+    <select id="season" title="Saison" aria-label="Saison"></select>
+    <button class="icon-btn" id="refresh" title="Aktuelle Daten neu laden" aria-label="Aktuelle Daten neu laden"><svg class="ic" aria-hidden="true"><use href="#i-refresh-cw"/></svg></button>
+    <button class="icon-btn" id="theme" title="Hell oder dunkel" aria-label="Zwischen hell und dunkel wechseln"><svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg></button>
+  </div>
+</header>
 <div class="scrim" id="scrim"></div>
+<nav class="subnav" id="subnav" aria-label="Unterbereiche"></nav>
 <div class="content">
-  <header class="topbar">
-    <button class="icon-btn" id="side-toggle" title="Seitenleiste ein- oder ausklappen" aria-label="Seitenleiste ein- oder ausklappen"><svg class="ic" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
-    <span class="crumb" id="crumb"></span>
-    <div class="controls">
-      <select id="season" title="Saison" aria-label="Saison"></select>
-      <button class="icon-btn" id="refresh" title="Aktuelle Daten neu laden" aria-label="Aktuelle Daten neu laden"><svg class="ic" aria-hidden="true"><use href="#i-refresh-cw"/></svg></button>
-      <button class="icon-btn" id="theme" title="Hell oder dunkel" aria-label="Zwischen hell und dunkel wechseln"><svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg></button>
-    </div>
-  </header>
   <main id="view"></main>
   <footer>
     Daten: <a href="https://github.com/jolpica/jolpica-f1" target="_blank" rel="noopener">Jolpica-F1 API</a> ·
@@ -103,12 +99,12 @@
   </footer>
 </div>
 <div id="modal" class="modal hidden"><div class="modal-box"><button class="modal-close" aria-label="Schließen">✕</button><div class="modal-body"></div></div></div>
-<script src="champions.js"></script>
-<script src="tracks.js"></script>
-<script src="app.js"></script>
-<script src="map.js"></script>
-<script src="features.js"></script>
-<script src="live.js"></script>
-<script src="replay.js"></script>
+<script src="champions.js?v=6bc0da96"></script>
+<script src="tracks.js?v=02b2621a"></script>
+<script src="app.js?v=5e881362"></script>
+<script src="map.js?v=785252ad"></script>
+<script src="features.js?v=46dcef9a"></script>
+<script src="live.js?v=1e09ad06"></script>
+<script src="replay.js?v=a42584a4"></script>
 </body>
 </html>

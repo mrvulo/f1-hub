@@ -3,3 +3,4 @@
 # Enthaelt den Discord-Webhook
 server/.env
 .env
+privat/

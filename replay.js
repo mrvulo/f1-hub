@@ -364,3 +364,39 @@ function startPlayer(root, D, track, load, token) {
     },
   };
 }
+
+// ---------------------------------------------------------------- Startseite: zwei Minuten echtes Rennen in Schleife
+const homeClip = {};
+async function homeMap(race) {
+  const token = render.token, box = $('#home-map');
+  try {
+    const clip = await (homeClip[race.date] ||= (async () => {
+      const list = await of1(`/sessions?year=${race.season}`, 30 * MIN);
+      const ses = list.find(x => x.session_name === 'Race' && Math.abs(Date.parse(race.date) - new Date(x.date_start)) < 1.5 * DAY);
+      if (!ses || !TRACKS[ses.circuit_key]) return null;
+      const from = ts(ses.date_start) + 40 * MIN, iso = x => new Date(x).toISOString();
+      const [drivers, loc] = await Promise.all([of1(`/drivers?session_key=${ses.session_key}`, DAY), of1(`/location?session_key=${ses.session_key}&date>=${iso(from)}&date<${iso(from + CHUNK)}`, 0)]);
+      const geo = trackGeo(TRACKS[ses.circuit_key]), cars = {};
+      for (const q of loc) if (q.x || q.y) { const [x, y] = geo.view(q.x / 10, q.y / 10); (cars[q.driver_number] ||= []).push({ t: ts(q.date) - from, x, y }); }
+      for (const d of drivers) if (cars[d.driver_number]) { cars[d.driver_number].sort((a, b) => a.t - b.t); cars[d.driver_number].d = d; }
+      return Object.keys(cars).length ? { track: TRACKS[ses.circuit_key], cars, from } : null;
+    })());
+    if (!clip || stale(token) || !box?.isConnected) return;
+    const map = createMap(box, clip.track), t0 = performance.now();
+    box.insertAdjacentHTML('beforeend', `<span class="hm-note">Echte Positionen aus dem Rennen, ab ${new Date(clip.from).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr</span>`);
+    let tidy = 0;
+    const loop = now => {
+      if (stale(token)) return;
+      const t = (now - t0) % (CHUNK - 2000), list = [];
+      for (const [n, a] of Object.entries(clip.cars)) {
+        if (!a.d) continue;
+        const i = Math.max(0, lastBefore(a, t)), p = a[i], q = a[i + 1] || p, f = q.t > p.t ? Math.min(1, Math.max(0, (t - p.t) / (q.t - p.t))) : 0;
+        list.push({ id: n, x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, tla: a.d.name_acronym, col: hexCol(a.d.team_colour) });
+      }
+      map.cars(list);
+      if (now - tidy > 400) { tidy = now; map.declutter(list.map(c => c.id)); }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  } catch { delete homeClip[race.date]; } // Bei gesperrtem OpenF1 bleibt die Streckenform stehen
+}

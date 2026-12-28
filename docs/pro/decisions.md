@@ -50,3 +50,5 @@ Format: Datum · Entscheidung · Quelle (Zitat / Commit / assumed) · Feature
 - 2026-12-28 · assumed · Januar und Februar startet die App mit der Vorsaison und zeigt den Countdown zum Auftakt; die Saisonwahl gilt nur je Besuch · F035
 - 2026-12-28 · assumed · Icon: rotes Feld, „F1" als eigene Flächen, Streckenlinie von Spa im Hintergrund – kein offizielles Logo · F008
 - 2026-12-28 · assumed · Desktop-Verknüpfung öffnet den N100 statt der Datei, weil Jolpica Dateiaufrufe abweist · F008 · R-15
+- 2026-12-28 · Der Hub sah nach dem Ausbau „fast genauso aus wie vorher" · user (Sprache): „Du hast kaum was gemacht" → neues Gesicht: Navigation oben statt Seitenleiste, Anthrazit und Rot statt Navy, Barlow Condensed, Fahrerplakate, fahrende Karte auf der Startseite · F049, ersetzt F033
+- 2026-12-28 · Verknüpfung soll das echte F1-Zeichen zeigen · user (Sprache): „Sieht nicht aus wie echte Formel 1 Logo" → nur lokal aus der eigenen Bilddatei (`privat/`, nicht im Repo); die öffentliche Seite behält ihr eigenes Icon · F008

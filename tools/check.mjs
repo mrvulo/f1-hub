@@ -1,6 +1,7 @@
 // Prüft mechanisch alles, was in docs/pro/invariants.md den Wächter `check` trägt,
 // dazu die Syntax aller Skripte. Aufruf aus beliebigem Ordner: node tools/check.mjs
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +24,9 @@ function block(src, start, end) {
 console.log('F1 Hub – Prüfung\n');
 
 // ---------------------------------------------------------------- Syntax
-const html = read('index.html');
-const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]).filter(s => !/^https?:/.test(s));
+let html = read('index.html');
+const bare = f => f.replace(/\?.*$/, '');
+const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => bare(m[1])).filter(s => !/^https?:/.test(s));
 for (const s of scripts) {
   try { new Function(read(s)); ok('syntax', s); }
   catch (e) { bad('syntax', `${s}: ${e.message}`); }
@@ -47,12 +49,20 @@ check('I-02', !leaks.length, 'keine Webhook-URL in getrackten Dateien', `Webhook
 
 // ---------------------------------------------------------------- I-04 statischer Client in der Wurzel
 const refs = [...scripts,
-  ...[...html.matchAll(/<link[^>]+href="([^"]+)"/g)].map(m => m[1]).filter(s => !/^https?:/.test(s))];
+  ...[...html.matchAll(/<link[^>]+href="([^"]+)"/g)].map(m => bare(m[1])).filter(s => !/^https?:/.test(s))];
 const missing = refs.filter(r => !existsSync(join(ROOT, r)));
 check('I-04', !missing.length, `alle ${refs.length} von index.html eingebundenen Dateien liegen in der Wurzel`,
   `fehlen in der Wurzel: ${missing.join(', ')}`);
 check('I-04', !existsSync(join(ROOT, 'package.json')), 'kein package.json in der Wurzel – kein Build-Schritt',
   'package.json in der Wurzel – der Client darf keinen Build-Schritt bekommen');
+
+// ---------------------------------------------------------------- I-16 Versionsmarke
+// Browser heben alte Skripte und Stylesheets auf. Die Marke hinter dem Dateinamen ist ein Fingerabdruck
+// des Inhalts; `node tools/check.mjs --stamp` trägt die aktuellen ein
+const stamp = f => createHash('sha1').update(read(f).replace(/\r\n/g, '\n')).digest('hex').slice(0, 8);
+const marked = html.replace(/((?:src|href)=")([\w-]+\.(?:js|css|svg))(?:\?v=\w+)?"/g, (m, a, f) => (existsSync(join(ROOT, f)) ? `${a}${f}?v=${stamp(f)}"` : m));
+if (process.argv.includes('--stamp') && marked !== html) { writeFileSync(join(ROOT, 'index.html'), marked); html = marked; }
+check('I-16', marked === html, 'alle Dateien tragen die passende Versionsmarke', 'Versionsmarken veraltet: node tools/check.mjs --stamp');
 
 // ---------------------------------------------------------------- I-06 nur angebotene Topics
 const lt = read('server/src/livetiming.js');

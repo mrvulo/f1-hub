@@ -10,7 +10,7 @@ Deutsch, Discord-Texte Englisch (I-10), Commit-Messages Englisch.
 
 ## Vor jedem Commit
 
-`node tools/check.mjs` muss grün sein. Grün heißt nicht getestet: nichttriviale Änderungen
+`node tools/check.mjs --stamp` muss grün sein (trägt auch die Versionsmarken ein, I-16). Grün heißt nicht getestet: nichttriviale Änderungen
 bekommen eine Durchsicht, dann nimmt der Nutzer sie im Browser ab (`test-im-browser`).
 Bei Farben oder Layout zusätzlich `tools/kontrast.js` in der Browser-Konsole, in beiden Themen.
 Größere Umbauten zuerst in `~/f1hub/public/_neu/` testen, dann erst die echte App umstellen.

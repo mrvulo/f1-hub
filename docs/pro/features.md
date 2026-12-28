@@ -37,7 +37,7 @@ Status: idea · planned · building · review · test-im-browser · done · drop
 | F030 | Positionsverlauf je Runde (`LapSeries`) | idea | — | — |
 | F031 | Weitere deutsche News-Quelle – nach der Entdopplung bleiben 35 statt 58 deutsche Artikel | idea | — | server/src/news.js |
 | F032 | Deploy-Skript für `~/f1hub/public` statt Handkopie | idea | — | — |
-| F033 | Neues Design: Seitenleiste mit Symbolen, Navy-Farben, Kacheln, Hell/Dunkel-Umschalter | test-im-browser | [F033](features/F033-design.md) | index.html, style.css, app.js |
+| F033 | Design mit Seitenleiste und Navy-Farben | dropped | [F033](features/F033-design.md) | ersetzt durch F049 |
 | F034 | Fahrerkarten in Teamfarben mit Foto | test-im-browser | — | app.js |
 | F035 | Startseite als Dashboard: Countdown mit Strecke, Kennzahlen, Podium, WM-Tabellen, News | test-im-browser | — | app.js |
 | F036 | Eigene Fahrerbewertung mit Noten: Saisonleistung und Teamkollegen-Vergleich | planned | — | — |
@@ -53,6 +53,7 @@ Status: idea · planned · building · review · test-im-browser · done · drop
 | F046 | Live-Daten sofort (Server-Sent Events) mit einstellbarer TV-Verzögerung | test-im-browser | — | server/src/livetiming.js, live.js |
 | F047 | Kalender der neuen Saison aus OpenF1, bis Jolpica ihn hat | test-im-browser | — | app.js (`of1Schedule`) |
 | F048 | Streckenformen in Kalender, Streckenliste und Startseite | test-im-browser | — | tracks.js, map.js |
+| F049 | Neues Gesicht: Kopfnavigation mit Unterzeile, Anthrazit/Rot, Plakate mit großen Fahrerfotos, echte Autos auf der Startseite (`homeMap`) | test-im-browser | — | index.html, style.css, app.js, replay.js |
 
 F026: Live-Telemetrie bietet `/signalrcore` nicht an, `/signalr` antwortet mit `401` (I-06). F027 widerspricht I-01. F025 ist durch F045 ersetzt.
 
@@ -62,7 +63,7 @@ F033–F043 orientieren sich an app.formula1dashboard.com. Deren Fotos und Logos
 
 - **F018** News: steht unter der Überschrift „· N Doppelte ausgeblendet"? Taucht ein Artikel von Motorsport.com DE und Formel1.de noch zweimal auf?
 - **F021** Live → Stints: stimmen die Reifenwechsel mit dem, was du im Rennen gesehen hast? Ist ein früh ausgefallener Fahrer als kurzer Balken zu sehen?
-- **F033** Neues Design: jeden Menüpunkt in Dunkel und Hell ansehen; Leiste einklappen und neu laden; am Handy Menüknopf, Bereich wählen, Schublade schließt.
+- **F049** Neues Gesicht: gefällt es? Jeden Menüpunkt in Dunkel und Hell ansehen, am Handy das Menü öffnen.
 - **F028** Wiederholung: Rennen starten, Tempo ändern, Fahrer anklicken, Boxenfunk anhören. Läuft alles flüssig?
 - **F045, F046, F029** beim ersten Live-Termin (Testfahrten ab 24.02.2027, Rennen 14.03.2027): Fahren die Punkte ruhig mit dem Fernsehbild? TV-Verzögerung einstellen; Reiter „WM-Stand live" nur im Rennen und Sprint.
 - **F024** Strecken: Monza und Monaco anklicken – erscheint die Streckenform mit Kurvennummern?

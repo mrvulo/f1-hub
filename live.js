@@ -55,7 +55,8 @@ views.overview.after = async (...a) => {
   const n = await api('/api/news').catch(() => null);
   if (!n?.items?.length || !box.isConnected) return;
   const de = n.items.filter(x => x.lang === 'de');
-  box.innerHTML = `<div class="card"><h2>News</h2>${(de.length > 4 ? de : n.items).slice(0, 5).map(x => `<a class="news-line" href="${esc(x.link)}" target="_blank" rel="noopener"><b>${esc(x.title)}</b><span class="small muted">${esc(x.source)} · ${ago(x.date)}</span></a>`).join('')}<p style="margin:10px 0 0"><a href="#/news">Alle News →</a></p></div>`;
+  const items = (de.length > 4 ? de : n.items).slice(0, 6);
+  box.innerHTML = `<div class="sec-head"><h2>News</h2><a href="#/news">Alle →</a></div>${items.map((x, i) => `<a class="news-line${i ? '' : ' first'}" href="${esc(x.link)}" target="_blank" rel="noopener">${!i && x.image ? `<img src="${esc(x.image)}" alt="" onerror="this.remove()">` : ''}<b>${esc(x.title)}</b><span class="small muted">${esc(x.source)} · ${ago(x.date)}</span></a>`).join('')}`;
 };
 
 // ---------------------------------------------------------------- Live-Timing
